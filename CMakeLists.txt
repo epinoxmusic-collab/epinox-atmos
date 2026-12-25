@@ -93,3 +93,7 @@ target_sources(AtmosPluginCheck PRIVATE plugin/PluginCheck.cpp)
 target_include_directories(AtmosPluginCheck PRIVATE plugin)
 target_compile_definitions(AtmosPluginCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(AtmosPluginCheck PRIVATE EpinoxAtmos atmos_core juce::juce_audio_utils juce::juce_recommended_config_flags)
+# o validador cria muitos processadores na pilha do main; no Windows a pilha padrao (1 MB) estoura antes da 1a linha
+if(MSVC)
+  target_link_options(AtmosPluginCheck PRIVATE /STACK:16777216)
+endif()
