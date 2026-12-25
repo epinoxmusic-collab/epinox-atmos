@@ -8,9 +8,11 @@
 #include <vector>
 
 #include "atmos/Engine.h"
+#include "atmos/Generator.h"
 #include "atmos/Presets.h"
 
 class AtmosProcessor final : public juce::AudioProcessor, private juce::Timer {
+    struct Snapshot { std::array<float, atmos::kNumParams> v{}; atmos::EvoCurveData curve; };
 public:
     AtmosProcessor();
     ~AtmosProcessor() override;
@@ -77,6 +79,41 @@ public:
     int visualQuality() const { return visQuality; }
     void setVisualQuality(int q) { visQuality = juce::jlimit(0, 2, q); }
 
+    // ---------------------------------------------------------------- SAMPLE / WAVETABLE do usuario (WAV, AIFF, FLAC...)
+    bool loadLayerSample(int layer, const juce::File& f, juce::String& error);
+    bool loadLayerWavetable(int layer, const juce::File& f, juce::String& error);
+    juce::String layerSampleName(int layer) const;
+    juce::String layerWavetableName(int layer) const;
+    juce::String layerSamplePath(int layer) const { return samplePath[size_t(juce::jlimit(0, 3, layer))]; }
+    const atmos::SampleData* layerSampleData(int layer) const { return userSamples[size_t(juce::jlimit(0, 3, layer))].get(); }
+
+    // ---------------------------------------------------------------- MIDI LEARN
+    void startMidiLearn(int paramIndex) { learnParam.store(paramIndex); }
+    void clearMidiLearn(int paramIndex);
+    void clearAllMidiLearn();
+    int midiLearnCC(int paramIndex) const;   // -1 = sem CC
+    bool midiLearnPending() const { return learnParam.load() >= 0; }
+    int numMidiLearn() const;
+
+    // ---------------------------------------------------------------- UNDO / REDO (edicoes na interface)
+    void noteUserInteraction() { lastInteraction = juce::Time::getMillisecondCounterHiRes(); }
+    void trackUndo(bool mouseDown);   // chamado pelo timer da interface
+    bool canUndo() const { return !undoStack.empty(); }
+    bool canRedo() const { return !redoStack.empty(); }
+    void undo();
+    void redo();
+
+    // ---------------------------------------------------------------- ATMOS GENERATOR (em segundo plano)
+    struct GenSettings {
+        int category = 0, seed = 1;
+        float variation = 1.0f, complexity = 0.5f, intensity = 0.5f;
+        bool tonality = false, preserveLayers = false, preserveEffects = false, preservePitch = false;
+        bool lockMacros = false, lockEvolution = false, lockFilters = false, lockEnvelopes = false, lockMotion = false;
+    } gen;
+    void startGenerate();
+    bool isGenerating() const { return generating.load(); }
+    bool applyGenerateResult();   // a interface chama no timer; true quando aplicou
+
     // para o validador: processa com o nucleo (som identico)
     atmos::Engine& coreEngine() { return engine; }
     float cpuLoad() const { return cpu.load(std::memory_order_relaxed); }
@@ -89,12 +126,41 @@ private:
     void readCurve(const juce::ValueTree& st);
     void loadFavourites();
     void saveFavourites() const;
+    Snapshot takeSnapshot() const;
+    void restoreSnapshot(const Snapshot& s);
+    void retire(std::unique_ptr<atmos::SampleData> d);
+    void retire(std::unique_ptr<atmos::Wavetable> t);
+    struct Cleanup final : juce::Timer {
+        AtmosProcessor* owner = nullptr;
+        void timerCallback() override;
+    } cleanup;
+    friend struct Cleanup;
 
     atmos::Engine engine;
     std::array<juce::RangedAudioParameter*, atmos::kNumParams> params{};
     std::array<std::atomic<float>*, atmos::kNumParams> raw{};
     std::vector<atmos::MidiEvent> midiEvents;
     std::atomic<float> cpu{0.0f};
+    std::vector<float> sideL, sideR;   // copia do sidechain (o buffer de entrada vira saida)
+    // amostras/tabelas do usuario: so a interface troca; as antigas ficam vivas ate o audio parar de usar
+    std::array<std::unique_ptr<atmos::SampleData>, 4> userSamples;
+    std::array<std::unique_ptr<atmos::Wavetable>, 4> userTables;
+    std::array<juce::String, 4> samplePath, tablePath;
+    struct Retired { std::unique_ptr<atmos::SampleData> s; std::unique_ptr<atmos::Wavetable> t; double when = 0; };
+    std::vector<Retired> retired;
+    // MIDI LEARN
+    std::array<std::atomic<int>, 128> ccMap{};   // CC -> indice do parametro (-1 = livre)
+    std::atomic<int> learnParam{-1};
+    // UNDO
+    Snapshot committed;
+    std::vector<Snapshot> undoStack, redoStack;
+    double lastInteraction = 0;
+    bool restoring = false;
+    // GENERATOR
+    std::unique_ptr<juce::Thread> genThread;
+    std::atomic<bool> generating{false}, genReady{false};
+    atmos::GenResult genResult;
+    juce::CriticalSection genLock;
     atmos::EvoCurveData curve;
     juce::String presetName{"Epinox Default"};
     juce::String userPresetPath;

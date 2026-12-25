@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "atmos/Engine.h"
+#include "atmos/Generator.h"
 #include "atmos/Presets.h"
 
 using namespace atmos;
@@ -141,6 +142,15 @@ int main() {
         }
         CHECK(int(ids.size()) == kNumParams, "IDs de parametro unicos");
         CHECK(okDef, "padrao de cada parametro dentro do intervalo");
+        int badChoices = 0;
+        for (int i = 0; i < kNumParams; ++i) {
+            const auto& sp = spec(i);
+            if (sp.type != PType::Choice) continue;
+            int n = 1;
+            for (const char* c = sp.choices; *c; ++c) n += *c == '|' ? 1 : 0;
+            if (n != int(sp.max) + 1) { ++badChoices; std::printf("   %s: %d opcoes, faixa 0..%g\n", paramId(i).s, n, sp.max); }
+        }
+        CHECK(badChoices == 0, "cada lista de opcoes tem o mesmo tamanho da faixa do parametro");
         CHECK(findParam("a_cutoff") == layerBase(0) + L::cutoff, "ID de camada encontrado");
         CHECK(findParam("d_ntexture") == layerBase(3) + L::nTexture, "ultimo parametro de camada encontrado");
         CHECK(findParam("ms_protect") == P::msProtect, "ID global encontrado");
@@ -610,6 +620,388 @@ int main() {
         e2->params[P::stLowMono] = 1; e2->params[P::stLowFreq] = 200;
         auto o2 = render(*e2, 1.0, {on(0.0, 36)});   // 65 Hz
         CHECK(goertzel(o2.r, 0.4, 0.9, 65.41, SR) > 0.6 * goertzel(o2.l, 0.4, 0.9, 65.41, SR), "LOW FREQUENCY MONO centraliza os graves");
+    }
+
+    // ================================================================ v0.2: WAVETABLE, SAMPLE, GRANULAR, PARTICLE
+    auto layerEngine = [](Engine& e, int engine) {
+        pureSine(e);
+        e.params[layerBase(0) + L::engine] = float(engine);
+    };
+    {
+        std::vector<std::vector<double>> specs;
+        for (int t = 0; t < kNumBuiltinTables; ++t) {
+            auto e = makeEngine(); layerEngine(*e, 2);
+            e->params[layerBase(0) + L::wtTable] = float(t);
+            e->params[layerBase(0) + L::wtPos] = 0.5f;
+            e->params[layerBase(0) + L::wtDrift] = 0.0f;
+            e->params[layerBase(0) + L::harmonic] = 1.0f;
+            auto o = render(*e, 1.0, {on(0.0, 48)});
+            CHECK(finite(o) && rms(o.l, 0.3, 0.9, SR) > 0.005, "WAVETABLE: banco soa");
+            specs.push_back(spectrumBands(o.l, 0.3, 0.9, SR));
+        }
+        int d = 0;
+        for (size_t i = 0; i < specs.size(); ++i) for (size_t j = i + 1; j < specs.size(); ++j) d += spectralDistance(specs[i], specs[j]) > 1.0 ? 1 : 0;
+        std::printf("   wavetables com espectros diferentes: %d de %zu pares\n", d, specs.size() * (specs.size() - 1) / 2);
+        CHECK(d >= 40, "WAVETABLE: bancos diferentes entre si");
+        // POSITION muda o espectro
+        auto ep = [&](float pos) { auto e = makeEngine(); layerEngine(*e, 2); e->params[layerBase(0) + L::wtTable] = 8; e->params[layerBase(0) + L::wtPos] = pos;
+                                   e->params[layerBase(0) + L::wtDrift] = 0; e->params[layerBase(0) + L::harmonic] = 1.0f; return render(*e, 1.0, {on(0.0, 48)}); };
+        auto p0 = ep(0.0f), p1 = ep(1.0f);
+        CHECK(spectralDistance(spectrumBands(p0.l, 0.3, 0.9, SR), spectrumBands(p1.l, 0.3, 0.9, SR)) > 3.0, "WAVETABLE: POSITION transforma o som");
+        CHECK(goertzel(p0.l, 0.3, 0.9, 130.81 * 3, SR) < 0.1 * goertzel(p0.l, 0.3, 0.9, 130.81, SR), "Evolving posicao 0 = quase seno");
+        // sem aliasing em nota aguda
+        auto ea = makeEngine(); layerEngine(*ea, 2);
+        ea->params[layerBase(0) + L::wtTable] = 4; ea->params[layerBase(0) + L::harmonic] = 1.0f; ea->params[layerBase(0) + L::wtDrift] = 0;
+        auto oa = render(*ea, 1.0, {on(0.0, 103)});
+        const double f0 = 440.0 * std::exp2((103.0 - 69.0) / 12.0);
+        double h = 0, ih = 0;
+        for (int k = 1; k * f0 < 23500; ++k) { h += goertzel(oa.l, 0.3, 0.9, k * f0, SR); ih += goertzel(oa.l, 0.3, 0.9, (k + 0.5) * f0, SR); }
+        CHECK(ih < 0.03 * h, "WAVETABLE: sem harmonicos acima de Nyquist");
+        // importacao: uma serra vira tabela e soa como serra
+        std::vector<float> saw(2048);
+        for (int i = 0; i < 2048; ++i) saw[size_t(i)] = 2.0f * float(i) / 2048.0f - 1.0f;
+        auto wt = wavetableFromAudio(saw, "teste");
+        CHECK(wt && wt->frames == 1, "WAVETABLE: importa WAV");
+        auto eu = makeEngine(); layerEngine(*eu, 2);
+        eu->params[layerBase(0) + L::wtTable] = float(kNumBuiltinTables);
+        eu->params[layerBase(0) + L::harmonic] = 1.0f; eu->params[layerBase(0) + L::wtDrift] = 0;
+        eu->setUserWavetable(0, wt.get());
+        auto ou = render(*eu, 1.0, {on(0.0, 48)});
+        // referencia: a serra do SYNTH no mesmo motor (mesmo EQ do modo)
+        auto er = makeEngine(); pureSine(*er);
+        er->params[layerBase(0) + L::wave] = wSaw; er->params[layerBase(0) + L::harmonic] = 1.0f;
+        auto orf = render(*er, 1.0, {on(0.0, 48)});
+        auto ratio = [&](const Out& o, double k) { return goertzel(o.l, 0.3, 0.9, 130.81 * k, SR) / goertzel(o.l, 0.3, 0.9, 130.81, SR); };
+        std::printf("   wavetable do usuario: h2 %.3f (serra %.3f), h3 %.3f (serra %.3f)\n", ratio(ou, 2), ratio(orf, 2), ratio(ou, 3), ratio(orf, 3));
+        CHECK(std::fabs(ratio(ou, 2) / ratio(orf, 2) - 1.0) < 0.1 && std::fabs(ratio(ou, 3) / ratio(orf, 3) - 1.0) < 0.1, "WAVETABLE do usuario: serra importada = serra");
+    }
+    {
+        // SAMPLE: seno de 440 Hz com ROOT = A4 -> nota A5 toca 880 Hz
+        SampleData sd;
+        sd.sampleRate = 44100.0f;
+        sd.l.resize(44100); sd.r.resize(44100);
+        for (int i = 0; i < 44100; ++i) sd.l[size_t(i)] = sd.r[size_t(i)] = 0.5f * std::sin(2.0f * kPiF * 440.0f * float(i) / 44100.0f);
+        auto e = makeEngine(); layerEngine(*e, 4);
+        e->params[layerBase(0) + L::smpSrc] = 0; e->params[layerBase(0) + L::smpRoot] = 69; e->params[layerBase(0) + L::smpLoop] = 0;
+        e->setUserSample(0, &sd);
+        auto o = render(*e, 0.8, {on(0.0, 81)});
+        std::printf("   SAMPLE: A5 = %.2f Hz\n", zcFreq(o.l, 0.1, 0.45, SR));
+        CHECK(std::fabs(zcFreq(o.l, 0.1, 0.45, SR) - 880.0) < 1.0, "SAMPLE: PITCH TRACKING (e taxa do arquivo 44,1 kHz)");
+        CHECK(rms(o.l, 0.55, 0.8, SR) < 1e-4, "SAMPLE sem LOOP termina (1 s em 2x = 0,5 s)");
+        e->params[layerBase(0) + L::smpLoop] = 1;
+        auto o2 = render(*e, 2.0, {on(0.0, 81)});
+        std::printf("   SAMPLE loop: 0.2-0.4 s %.4f, 1.5-1.9 s %.4f\n", rms(o2.l, 0.2, 0.4, SR), rms(o2.l, 1.5, 1.9, SR));
+        CHECK(rms(o2.l, 1.5, 1.9, SR) > 0.5 * rms(o2.l, 0.2, 0.4, SR), "SAMPLE com LOOP continua");
+        e->params[layerBase(0) + L::smpTrack] = 0;
+        auto o3 = render(*e, 1.0, {on(0.0, 40)});
+        CHECK(std::fabs(zcFreq(o3.l, 0.1, 0.9, SR) - 440.0) < 1.0, "SAMPLE sem PITCH TRACKING toca na altura original");
+        // REVERSE: um sample que sobe de frequencia, tocado ao contrario, comeca agudo
+        SampleData ch;
+        ch.sampleRate = 48000.0f;
+        ch.l.resize(48000); ch.r.resize(48000);
+        double ph = 0;
+        for (int i = 0; i < 48000; ++i) { const double hz = 200.0 + 800.0 * i / 48000.0; ph += hz / 48000.0; ch.l[size_t(i)] = ch.r[size_t(i)] = float(0.5 * std::sin(2 * kPi * ph)); }
+        auto er = makeEngine(); layerEngine(*er, 4);
+        er->params[layerBase(0) + L::smpSrc] = 0; er->params[layerBase(0) + L::smpTrack] = 0; er->params[layerBase(0) + L::smpRev] = 1; er->params[layerBase(0) + L::smpLoop] = 0;
+        er->setUserSample(0, &ch);
+        auto orv = render(*er, 1.0, {on(0.0, 60)});
+        CHECK(zcFreq(orv.l, 0.02, 0.15, SR) > 800.0 && zcFreq(orv.l, 0.8, 0.95, SR) < 400.0, "SAMPLE REVERSE");
+        // START / END
+        auto es = makeEngine(); layerEngine(*es, 4);
+        es->params[layerBase(0) + L::smpSrc] = 0; es->params[layerBase(0) + L::smpTrack] = 0; es->params[layerBase(0) + L::smpLoop] = 0;
+        es->params[layerBase(0) + L::smpStart] = 0.5f;
+        es->setUserSample(0, &ch);
+        auto ost = render(*es, 0.4, {on(0.0, 60)});
+        CHECK(zcFreq(ost.l, 0.02, 0.1, SR) > 550.0, "SAMPLE START POSITION");
+        // fontes proprias: todas soam
+        for (int src = 1; src <= kNumBuiltinSamples; ++src) {
+            auto eb = makeEngine(); layerEngine(*eb, 4);
+            eb->params[layerBase(0) + L::smpSrc] = float(src);
+            auto ob = render(*eb, 1.5, {on(0.0, 60)});
+            if (!(rms(ob.l, 0.2, 1.4, SR) > 0.004)) std::printf("   fonte %d: rms %.4f\n", src, rms(ob.l, 0.2, 1.4, SR));
+            CHECK(finite(ob) && rms(ob.l, 0.2, 1.4, SR) > 0.004, "fonte propria soa");
+        }
+    }
+    {
+        // GRANULAR: limite de graos, densidade, freeze, determinismo
+        auto mk = [&](float dens, int q, bool freeze) {
+            auto e = makeEngine(); layerEngine(*e, 3);
+            e->params[P::vQuality] = float(q);
+            e->params[layerBase(0) + L::smpSrc] = 8;   // Deep Pad
+            e->params[layerBase(0) + L::grDensity] = dens; e->params[layerBase(0) + L::grSize] = 400; e->params[layerBase(0) + L::grFreeze] = freeze ? 1.0f : 0.0f;
+            return e;
+        };
+        auto e1 = mk(200, 0, false);
+        auto o1 = render(*e1, 1.0, {on(0.0, 60)});
+        std::printf("   GRANULAR: %d graos ativos (ECO, densidade 200, 400 ms)\n", e1->activeGrains());
+        CHECK(e1->activeGrains() <= 16 && e1->activeGrains() > 8, "GRANULAR: limite de graos por qualidade (ECO = 16)");
+        auto e2 = mk(200, 2, false);
+        render(*e2, 1.0, {on(0.0, 60)});
+        CHECK(e2->activeGrains() > 16 && e2->activeGrains() <= 64, "GRANULAR: ULTRA permite mais graos");
+        auto e3 = mk(4, 1, false);
+        render(*e3, 1.0, {on(0.0, 60)});
+        CHECK(e3->activeGrains() <= 3, "GRANULAR: DENSITY baixa = poucos graos");
+        std::printf("   GRANULAR: rms %.4f pico %.3f\n", rms(o1.l, 0.3, 0.9, SR), peak(o1));
+        CHECK(finite(o1) && rms(o1.l, 0.3, 0.9, SR) > 0.01 && peak(o1) < 1.0f, "GRANULAR soa sem estouro");
+        auto a = mk(40, 1, false), b = mk(40, 1, false);
+        auto oa = render(*a, 1.0, {on(0.0, 60)}), ob = render(*b, 1.0, {on(0.0, 60)});
+        float d = 0; for (size_t i = 0; i < oa.l.size(); ++i) d = std::max(d, std::fabs(oa.l[i] - ob.l[i]));
+        CHECK(d == 0.0f, "GRANULAR deterministico");
+        // FREEZE: com freeze a cabeca nao anda -> o som muda pouco ao longo do tempo
+        auto ef = mk(60, 1, true), en = mk(60, 1, false);
+        ef->params[layerBase(0) + L::grScan] = 1.0f; en->params[layerBase(0) + L::grScan] = 1.0f;
+        ef->params[layerBase(0) + L::smpSrc] = 3; en->params[layerBase(0) + L::smpSrc] = 3;   // Wind Breath (muda no tempo)
+        auto of = render(*ef, 3.0, {on(0.0, 60)}), onf = render(*en, 3.0, {on(0.0, 60)});
+        const double df = spectralDistance(spectrumBands(of.l, 0.5, 1.2, SR), spectrumBands(of.l, 2.2, 2.9, SR));
+        const double dn = spectralDistance(spectrumBands(onf.l, 0.5, 1.2, SR), spectrumBands(onf.l, 2.2, 2.9, SR));
+        std::printf("   FREEZE: mudanca do espectro %.2f dB (sem freeze %.2f dB)\n", df, dn);
+        CHECK(df < dn, "GRANULAR FREEZE segura a posicao");
+    }
+    {
+        // PARTICLE ENGINE
+        auto mk = [&](bool onp, int mode, float fb) {
+            auto e = makeEngine(); pureSine(*e);
+            e->params[layerBase(0) + L::wave] = wSaw;
+            e->params[P::ptOn] = onp ? 1.0f : 0.0f; e->params[P::ptMode] = float(mode); e->params[P::ptMix] = 1.0f; e->params[P::ptFeedback] = fb;
+            return e;
+        };
+        auto off0 = mk(false, 0, 0), on1 = mk(true, 1, 0);
+        auto o0 = render(*off0, 3.0, {on(0.0, 48), off(1.5, 48)}), o1 = render(*on1, 3.0, {on(0.0, 48), off(1.5, 48)});
+        CHECK(rms(o1.l, 2.0, 3.0, SR) > 5 * rms(o0.l, 2.0, 3.0, SR) + 1e-4, "PARTICLE: nuvem continua depois da nota");
+        CHECK(on1->activeGrains() > 0 || rms(o1.l, 1.0, 1.4, SR) > 0.0, "PARTICLE: graos ativos");
+        std::vector<std::vector<double>> sp;
+        for (int m = 0; m < 8; ++m) { auto e = mk(true, m, 0); auto o = render(*e, 3.0, {on(0.0, 48)}); sp.push_back(spectrumBands(o.l, 1.0, 2.9, SR)); CHECK(finite(o) && peak(o) < 1.0f, "PARTICLE modo estavel"); }
+        int dd = 0; for (size_t i = 0; i < sp.size(); ++i) for (size_t j = i + 1; j < sp.size(); ++j) dd += spectralDistance(sp[i], sp[j]) > 0.5 ? 1 : 0;
+        std::printf("   modos de particula diferentes: %d de 28 pares\n", dd);
+        CHECK(dd >= 24, "PARTICLE: modos diferentes entre si");
+        auto ef = mk(true, 1, 0.7f);
+        auto of = render(*ef, 20.0, {on(0.0, 48), off(2.0, 48)});
+        CHECK(finite(of) && peak(of) < 1.0f && rms(of.l, 18.0, 20.0, SR) < rms(of.l, 0.5, 2.0, SR), "PARTICLE: realimentacao maxima estavel");
+        auto ez = mk(true, 1, 0); ez->params[P::ptFreeze] = 1;
+        auto oz = render(*ez, 6.0, {on(0.0, 48), off(1.0, 48)});
+        // com freeze o buffer nao grava: comecou vazio, entao nao ha nuvem
+        auto ez2 = mk(true, 1, 0);
+        render(*ez2, 1.0, {on(0.0, 48)});
+        ez2->params[P::ptFreeze] = 1;
+        auto oz2 = render(*ez2, 6.0, {off(0.0, 48)});
+        CHECK(rms(oz2.l, 4.0, 6.0, SR) > 0.002, "PARTICLE FREEZE: nuvem congelada continua");
+        CHECK(rms(oz.l, 4.0, 6.0, SR) < rms(oz2.l, 4.0, 6.0, SR), "PARTICLE FREEZE congela o que foi gravado");
+        // modo GRANULAR tem nuvem mesmo com o painel desligado
+        auto eg = mk(false, 0, 0); eg->params[P::mode] = mGranular;
+        auto og = render(*eg, 3.0, {on(0.0, 48), off(1.0, 48)});
+        CHECK(rms(og.l, 1.6, 2.4, SR) > 3 * rms(o0.l, 1.6, 2.4, SR) + 1e-4, "modo GRANULAR: nuvem de particulas");
+    }
+
+    // ================================================================ v0.3: SPECTRAL, TENSION, TONALITY, GENERATOR
+    {
+        // reconstrucao: com tudo neutro e MORPH 100% sai o mesmo som, atrasado de N amostras
+        SpectralMorph sm;
+        sm.prepare(48000.0f);
+        sm.setSize(2048);
+        SpectralControls c;
+        c.morph = 1.0f;
+        std::vector<float> l(48000), r(48000), ref(48000);
+        for (int i = 0; i < 48000; ++i) ref[size_t(i)] = l[size_t(i)] = r[size_t(i)] = 0.3f * std::sin(2.0f * kPiF * 440.0f * float(i) / 48000.0f) + 0.2f * std::sin(2.0f * kPiF * 1234.5f * float(i) / 48000.0f);
+        for (int i = 0; i < 48000; i += 256) sm.process(l.data() + i, r.data() + i, std::min(256, 48000 - i), c);
+        double err = 0, sig = 0;
+        for (int i = 10000; i < 47000; ++i) { const double d = l[size_t(i)] - ref[size_t(i - sm.latency())]; err += d * d; sig += double(ref[size_t(i)]) * ref[size_t(i)]; }
+        const double snr = 10.0 * std::log10(sig / (err + 1e-20));
+        std::printf("   SPECTRAL: reconstrucao com %d amostras de atraso, SNR %.1f dB\n", sm.latency(), snr);
+        CHECK(snr > 30.0, "SPECTRAL MORPH reconstroi o som (neutro)");
+        // MORPH 0 = som original sem mudanca
+        SpectralMorph s0; s0.prepare(48000.0f); s0.setSize(1024);
+        SpectralControls c0; c0.morph = 0.0f; c0.shift = 7;
+        std::vector<float> a(4800, 0.25f), b2(4800, 0.25f);
+        s0.process(a.data(), b2.data(), 4800, c0);
+        bool same = true; for (float v : a) same = same && v == 0.25f;
+        CHECK(same, "SPECTRAL MORPH 0 = som original");
+        // SHIFT +12: 440 vai para 880
+        auto shifted = [&](float st, float tone, float emph) {
+            SpectralMorph x; x.prepare(48000.0f); x.setSize(2048);
+            SpectralControls cc; cc.morph = 1; cc.shift = st; cc.tone = tone; cc.emphasis = emph;
+            std::vector<float> L2(48000), R2(48000);
+            for (int i = 0; i < 48000; ++i) L2[size_t(i)] = R2[size_t(i)] = 0.3f * std::sin(2.0f * kPiF * 440.0f * float(i) / 48000.0f);
+            for (int i = 0; i < 48000; i += 512) x.process(L2.data() + i, R2.data() + i, std::min(512, 48000 - i), cc);
+            return L2;
+        };
+        auto sh = shifted(12, 0.5f, 0);
+        std::printf("   SHIFT +12: 880 Hz %.4f / 440 Hz %.4f\n", goertzel(sh, 0.4, 0.95, 880, SR), goertzel(sh, 0.4, 0.95, 440, SR));
+        CHECK(goertzel(sh, 0.4, 0.95, 880, SR) > 5 * goertzel(sh, 0.4, 0.95, 440, SR), "SPECTRAL SHIFT +12 sobe uma oitava");
+        // FREEZE: segura o espectro depois que o som para
+        SpectralMorph fz; fz.prepare(48000.0f); fz.setSize(2048);
+        SpectralControls cf; cf.morph = 1;
+        std::vector<float> L3(96000, 0.0f), R3(96000, 0.0f);
+        for (int i = 0; i < 24000; ++i) L3[size_t(i)] = R3[size_t(i)] = 0.3f * std::sin(2.0f * kPiF * 330.0f * float(i) / 48000.0f);
+        for (int i = 0; i < 96000; i += 480) { cf.freeze = i >= 20000; fz.process(L3.data() + i, R3.data() + i, 480, cf); }
+        CHECK(rms(L3, 1.5, 1.95, SR) > 0.05 && std::fabs(zcFreq(L3, 1.5, 1.95, SR) - 330.0) < 3.0, "SPECTRAL FREEZE sustenta o som congelado");
+        // no motor: TONE e EMPHASIS mudam o espectro
+        auto me = [&](float tone) { auto e = makeEngine(); pureSine(*e); e->params[layerBase(0) + L::wave] = wSaw; e->params[layerBase(0) + L::harmonic] = 1;
+                                    e->params[P::spOn] = 1; e->params[P::spMorph] = 1; e->params[P::spTone] = tone; return render(*e, 1.5, {on(0.0, 48)}); };
+        auto dark = me(0.1f), bright = me(0.9f);
+        std::printf("   SPECTRAL TONE: h16 escuro %.5f claro %.5f; h1 %.4f / %.4f\n", goertzel(dark.l, 0.7, 1.4, 130.81 * 16, SR), goertzel(bright.l, 0.7, 1.4, 130.81 * 16, SR),
+                    goertzel(dark.l, 0.7, 1.4, 130.81, SR), goertzel(bright.l, 0.7, 1.4, 130.81, SR));
+        CHECK(goertzel(bright.l, 0.7, 1.4, 130.81 * 16, SR) > 4 * goertzel(dark.l, 0.7, 1.4, 130.81 * 16, SR), "SPECTRAL TONE muda o brilho");
+    }
+    {
+        // TENSION: cresce com o tempo (8 compassos a 120 BPM = 16 s) e abre o som
+        auto e = makeEngine(); pureSine(*e);
+        e->params[layerBase(0) + L::wave] = wSaw; e->params[layerBase(0) + L::harmonic] = 1; e->params[layerBase(0) + L::fType] = fLp24;
+        e->params[layerBase(0) + L::cutoff] = 600; e->params[layerBase(0) + L::keyTrack] = 0; e->params[layerBase(0) + L::fEnv] = 0;
+        e->params[P::tnOn] = 1; e->params[P::tnMode] = 2; e->params[P::tnRise] = 1; e->params[P::tnAmount] = 1; e->params[P::tnResolution] = 0;
+        auto o = render(*e, 4.0, {on(0.0, 48)});   // 2 compassos = 4 s
+        auto hf = [&](const std::vector<float>& v, double a, double b) {   // energia acima de ~1,2 kHz
+            OnePole p1, p2; p1.setCutoff(1200, SR); p2.setCutoff(1200, SR);
+            double acc = 0; size_t n = 0;
+            for (size_t i = 0; i < size_t(b * SR) && i < v.size(); ++i) { const float y = p2.hp(p1.hp(v[i])); if (i >= size_t(a * SR)) { acc += double(y) * y; ++n; } }
+            return std::sqrt(acc / double(std::max<size_t>(1, n)));
+        };
+        const double hi0 = hf(o.l, 0.2, 0.6), hi1 = hf(o.l, 3.3, 3.8);
+        std::printf("   TENSION: agudos no inicio %.5f, no fim %.5f\n", hi0, hi1);
+        CHECK(hi1 > 3 * hi0, "TENSION cresce e abre o filtro ao longo do RISE");
+        // sincroniza com o transporte
+        Transport tr; tr.playing = true; tr.hasPpq = true; tr.ppq = 6.5; tr.bpm = 120;   // quase no fim do ciclo de 2 compassos
+        auto e2 = makeEngine(); e2->params = e->params;
+        render(*e2, 0.3, {on(0.0, 48)}, 512, tr);
+        CHECK(e2->vis.tension.load() > 0.8f, "TENSION segue a posicao da DAW");
+        // dissonancia: tritono (DARK TENSION) aparece com a tensao
+        auto e3 = makeEngine(); pureSine(*e3);
+        e3->params[P::tnOn] = 1; e3->params[P::tnMode] = 5; e3->params[P::tnAmount] = 1; e3->params[P::tnDissonance] = 1;   // Suspended: 4a constante
+        auto o3 = render(*e3, 1.5, {on(0.0, 60)});
+        CHECK(goertzel(o3.l, 0.5, 1.4, 261.63 * std::exp2(5.0 / 12.0), SR) > 0.01, "TENSION SUSPENDED: quarta suspensa soa");
+        auto e4 = makeEngine(); pureSine(*e4);
+        auto o4 = render(*e4, 1.5, {on(0.0, 60)});
+        CHECK(goertzel(o4.l, 0.5, 1.4, 261.63 * std::exp2(5.0 / 12.0), SR) < 0.001, "TENSION desligada: sem intervalo extra");
+    }
+    {
+        // TONALITY: C# em do maior vira C (empate desce); desligada nao muda a nota; atonal fixa a altura; intervalos
+        auto e = makeEngine(); pureSine(*e);
+        e->params[P::toOn] = 1; e->params[P::toRoot] = 0; e->params[P::toScale] = 1;
+        auto o = render(*e, 1.0, {on(0.0, 61)});
+        CHECK(std::fabs(zcFreq(o.l, 0.3, 0.9, SR) - 261.63) < 1.0, "TONALITY: nota fora da escala vai para a escala");
+        auto eo = makeEngine(); pureSine(*eo);
+        auto oo = render(*eo, 1.0, {on(0.0, 61)});
+        CHECK(std::fabs(zcFreq(oo.l, 0.3, 0.9, SR) - 277.18) < 1.0, "TONALITY desligada nao muda a nota");
+        auto ea = makeEngine(); pureSine(*ea);
+        ea->params[P::toOn] = 1; ea->params[P::toAtonal] = 1; ea->params[P::toRoot] = 9;
+        auto oa1 = render(*ea, 1.0, {on(0.0, 40)});
+        CHECK(std::fabs(zcFreq(oa1.l, 0.3, 0.9, SR) - 220.0) < 1.0, "ATONAL: altura fixa (A3) para qualquer tecla");
+        auto ei = makeEngine(); pureSine(*ei);
+        ei->params[P::toOn] = 1; ei->params[P::toScale] = 2; ei->params[P::toIntervals] = 3;   // menor, triade
+        auto oi = render(*ei, 1.0, {on(0.0, 60)});
+        const double third = goertzel(oi.l, 0.3, 0.9, 261.63 * std::exp2(3.0 / 12.0), SR), fifth = goertzel(oi.l, 0.3, 0.9, 261.63 * 1.4983, SR);
+        const double maj3 = goertzel(oi.l, 0.3, 0.9, 261.63 * std::exp2(4.0 / 12.0), SR);
+        CHECK(third > 0.01 && fifth > 0.01 && maj3 < 0.3 * third, "TONALITY: triade menor dentro da escala");
+    }
+    {
+        // GENERATOR: todas as categorias geram atmosferas estaveis, no nivel certo, deterministicas, respeitando travas
+        EvoCurveData cur;
+        ParamValues base;
+        EvoCurveData pc;
+        applyFactoryPreset(0, base, pc);
+        double minDb = 0, maxDb = -200;
+        for (int c = 0; c < kNumGenCategories; ++c) {
+            GenRequest rq;
+            rq.category = c; rq.seed = 1000u + uint32_t(c); rq.complexity = 0.7f; rq.intensity = 0.5f;
+            const auto r = generateAtmos(base, pc, rq);
+            int bad = 0;
+            for (int i = 0; i < kNumParams; ++i) if (!(r.params[i] >= spec(i).min && r.params[i] <= spec(i).max)) ++bad;
+            CHECK(bad == 0, "GENERATOR: valores dentro dos limites");
+            if (!(r.levelDb > -24.0f && r.levelDb < -16.0f)) {
+                std::printf("   categoria %d: %.1f dBFS, modo %d, camadas:", c, r.levelDb, r.params.i(P::mode));
+                for (int l = 0; l < 4; ++l) std::printf(" [on %d eng %d lvl %.2f cut %.0f ft %d]", r.params.ilay(l, L::on), r.params.ilay(l, L::engine), r.params.lay(l, L::level), r.params.lay(l, L::cutoff), r.params.ilay(l, L::fType));
+                std::printf(" vol %.1f\n", r.params[P::msVolume]);
+            }
+            CHECK(r.levelDb > -24.0f && r.levelDb < -16.0f, "GENERATOR: nivel padronizado");
+            minDb = std::min(minDb, double(r.levelDb)); maxDb = std::max(maxDb, double(r.levelDb));
+            auto e = makeEngine(); e->params = r.params; e->setEvolutionCurve(r.curve);
+            auto o = render(*e, 3.0, {on(0.0, 48), on(0.0, 55), on(0.0, 60)});
+            CHECK(finite(o) && peak(o) < 1.0f, "GENERATOR: sem NaN nem clipping");
+        }
+        std::printf("   GENERATOR: 10 categorias, nivel de %.1f a %.1f dBFS\n", minDb, maxDb);
+        GenRequest rq; rq.category = 1; rq.seed = 7;
+        const auto a = generateAtmos(base, pc, rq), b = generateAtmos(base, pc, rq);
+        int diff = 0; for (int i = 0; i < kNumParams; ++i) diff += a.params[i] != b.params[i] ? 1 : 0;
+        CHECK(diff == 0, "GENERATOR deterministico pela semente");
+        rq.seed = 8;
+        const auto c2 = generateAtmos(base, pc, rq);
+        diff = 0; for (int i = 0; i < kNumParams; ++i) diff += a.params[i] != c2.params[i] ? 1 : 0;
+        CHECK(diff > 20, "GENERATOR: semente nova = atmosfera nova");
+        GenRequest pr; pr.category = 4; pr.preserveLayers = true; pr.preserveEffects = true; pr.preservePitch = true;
+        pr.locked.assign(size_t(kNumParams), false); pr.locked[size_t(P::mDepth)] = true;
+        ParamValues b2 = base; b2[P::mDepth] = 0.123f;
+        const auto p2 = generateAtmos(b2, pc, pr);
+        int chLayer = 0, chFx = 0;
+        for (int i = P::numGlobal; i < kNumParams; ++i) chLayer += p2.params[i] != b2[i] ? 1 : 0;
+        for (int i = P::drOn; i <= P::rvMix; ++i) chFx += p2.params[i] != b2[i] ? 1 : 0;
+        CHECK(chLayer == 0, "GENERATOR: PRESERVE LAYERS");
+        CHECK(chFx == 0, "GENERATOR: PRESERVE EFFECTS");
+        CHECK(p2.params[P::mDepth] == 0.123f, "GENERATOR: parametro travado");
+        GenRequest vr; vr.category = 0; vr.variation = 0.0f;
+        const auto v0 = generateAtmos(base, pc, vr);
+        diff = 0; for (int i = 0; i < kNumParams; ++i) if (i != P::msVolume) diff += v0.params[i] != base[i] ? 1 : 0;
+        CHECK(diff == 0, "GENERATOR: VARIATION 0 nao muda nada");
+        GenRequest tq; tq.category = 6; tq.tonality = true;
+        ParamValues b3 = base; b3[P::toRoot] = 9; b3[P::toScale] = 4;
+        const auto t3 = generateAtmos(b3, pc, tq);
+        CHECK(t3.params.b(P::toOn) && t3.params.i(P::toRoot) == 9 && t3.params.i(P::toScale) == 4, "GENERATOR respeita a tonalidade");
+    }
+    // ================================================================ v0.4: MIX FIT, DUCKING, LFO por voz e por camada
+    {
+        auto mk = [&] { auto e = makeEngine(); pureSine(*e); e->params[P::mfOn] = 1; return e; };
+        auto e = mk(); e->params[P::mfLowClean] = 300;
+        auto o = render(*e, 1.0, {on(0.0, 36), on(0.0, 72)});
+        auto e0 = makeEngine(); pureSine(*e0);
+        auto o0 = render(*e0, 1.0, {on(0.0, 36), on(0.0, 72)});
+        CHECK(goertzel(o.l, 0.3, 0.9, 65.41, SR) < 0.1 * goertzel(o0.l, 0.3, 0.9, 65.41, SR) && goertzel(o.l, 0.3, 0.9, 523.25, SR) > 0.7 * goertzel(o0.l, 0.3, 0.9, 523.25, SR),
+              "MIX FIT LOW CLEAN tira so os graves");
+        auto eb = mk(); eb->params[P::mfBackground] = 1;
+        auto ob = render(*eb, 1.0, {on(0.0, 60)});
+        CHECK(rms(ob.l, 0.3, 0.9, SR) < 0.6 * rms(o0.l, 0.3, 0.9, SR), "MIX FIT BACKGROUND recua a atmosfera");
+        // DUCKING BPM: 1/4 a 120 BPM -> abaixa a cada 0,5 s
+        auto ed = mk(); ed->params[P::mfDuck] = 1.0f; ed->params[P::mfDuckRate] = 2; ed->params[P::mfRelease] = 150;
+        auto od = render(*ed, 3.0, {on(0.0, 60)});
+        const double atBeat = rms(od.l, 2.0, 2.03, SR), between = rms(od.l, 2.35, 2.45, SR);
+        std::printf("   DUCKING: no tempo %.4f, entre tempos %.4f\n", atBeat, between);
+        CHECK(atBeat < 0.4 * between, "DUCKING BPM abaixa no tempo e volta");
+        // DUCKING MIDI: nota no canal 16 nao toca e abaixa
+        auto em = mk(); em->params[P::mfDuck] = 1.0f; em->params[P::mfDuckMode] = 1; em->params[P::mfRelease] = 300;
+        auto om = render(*em, 2.0, {on(0.0, 60), {1.0, 0x9F, 36, 100}});
+        CHECK(rms(om.l, 1.0, 1.05, SR) < 0.4 * rms(om.l, 0.6, 0.9, SR), "DUCKING MIDI (canal 16)");
+        CHECK(goertzel(om.l, 1.2, 1.9, 65.41, SR) < 0.001, "nota do canal 16 nao toca");
+        // DUCKING SIDECHAIN
+        auto es = mk(); es->params[P::mfDuck] = 1.0f; es->params[P::mfDuckMode] = 2;
+        std::vector<float> scl(48000 * 2, 0.0f);
+        for (int i = 48000; i < 50000; ++i) scl[size_t(i)] = 0.8f;
+        {
+            std::vector<float> L2(512), R2(512);
+            std::vector<float> acc;
+            for (int blk = 0; blk < 2 * 48000 / 512; ++blk) {
+                MidiEvent ev{0, 0x90, 60, 100};
+                es->process(L2.data(), R2.data(), 512, &ev, blk == 0 ? 1 : 0, Transport{}, scl.data() + blk * 512, scl.data() + blk * 512);
+                for (float v : L2) acc.push_back(v);
+            }
+            CHECK(rms(acc, 1.005, 1.04, SR) < 0.4 * rms(acc, 0.6, 0.9, SR), "DUCKING por SIDECHAIN");
+        }
+        // DUCKING so nos graves
+        auto el = mk(); el->params[P::mfDuck] = 1.0f; el->params[P::mfDuckBand] = 1;
+        auto ol = render(*el, 3.0, {on(0.0, 36), on(0.0, 84)});
+        CHECK(goertzel(ol.l, 2.0, 2.03, 1046.5, SR) > 0.7 * goertzel(ol.l, 2.35, 2.45, 1046.5, SR), "DUCKING LOWS: os agudos nao abaixam");
+        // LFO por voz: duas notas com fases diferentes (comecam em tempos diferentes)
+        auto ev = makeEngine(); pureSine(*ev);
+        ev->params[P::l1Voice] = 1; ev->params[P::l1Rate] = 2.0f; ev->params[P::l1Depth] = 1.0f; ev->params[P::l1Retrig] = 1;
+        ev->params[P::mx1On] = 1; ev->params[P::mx1Src] = msLfo1; ev->params[P::mx1Dst] = mdVolume; ev->params[P::mx1Amt] = 1.0f;
+        auto ov = render(*ev, 2.0, {on(0.0, 60), on(0.25, 72)});
+        // com LFO global as duas notas pulsariam juntas; por voz, os maximos ficam defasados de 0,25 s (meio ciclo)
+        const double a1 = goertzel(ov.l, 1.0, 1.06, 261.63, SR), a2 = goertzel(ov.l, 1.0, 1.06, 523.25, SR);
+        const double b1 = goertzel(ov.l, 1.25, 1.31, 261.63, SR), b2 = goertzel(ov.l, 1.25, 1.31, 523.25, SR);
+        CHECK((a1 - b1) * (a2 - b2) < 0.0, "LFO PER VOICE: cada nota com sua fase");
+        // LFO da camada no pitch
+        auto ep = makeEngine(); pureSine(*ep);
+        ep->params[layerBase(0) + L::lfDepth] = 1.0f; ep->params[layerBase(0) + L::lfDest] = 0; ep->params[layerBase(0) + L::lfRate] = 1.0f;
+        auto op = render(*ep, 1.2, {on(0.0, 69)});
+        const double f1 = zcFreq(op.l, 0.15, 0.35, SR), f2 = zcFreq(op.l, 0.65, 0.85, SR);
+        std::printf("   LFO da camada no pitch: %.1f Hz e %.1f Hz\n", f1, f2);
+        CHECK(f1 > 460.0 && f2 < 420.0, "LFO DA CAMADA modula a altura");
     }
 
     // ---------------------------------------------------------------- todos os presets: carregam, soam, sem estouro, nivel padronizado

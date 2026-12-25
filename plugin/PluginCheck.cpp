@@ -133,7 +133,7 @@ static int snapshots(const juce::File& dir) {
     std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
     auto* ae = dynamic_cast<AtmosEditor*>(ed.get());
     ed->setSize(AtmosEditor::kBaseW, AtmosEditor::kBaseH);
-    static const char* names[AtmosEditor::numPages] = {"nebula", "layer", "mod", "fx", "voice"};
+    static const char* names[AtmosEditor::numPages] = {"nebula", "layer", "mod", "motion", "adv", "fx", "tension", "tonal", "mix", "gen", "voice"};
     for (int pg = 0; pg < AtmosEditor::numPages; ++pg) {
         ae->showPage(pg);
         if (pg == AtmosEditor::pageLayer) ae->selectLayer(1);
@@ -142,6 +142,21 @@ static int snapshots(const juce::File& dir) {
         const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
         juce::PNGImageFormat png;
         auto f = dir.getChildFile(juce::String("EPINOX-ATMOS-v") + JucePlugin_VersionString + "-" + names[pg] + ".png");
+        f.deleteFile();
+        juce::FileOutputStream os(f);
+        png.writeImageToStream(img, os);
+        std::printf("imagem: %s\n", f.getFullPathName().toRawUTF8());
+    }
+    // pagina LAYER com os outros motores
+    static const char* engNames[kNumEngines] = {"synth", "noise", "wavetable", "granular", "sample"};
+    for (int eng : {2, 3, 4}) {
+        p.setParamPlain(layerBase(1) + L::engine, float(eng));
+        ae->selectLayer(1);
+        ae->showPage(AtmosEditor::pageLayer);
+        ae->refreshNow();
+        const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+        juce::PNGImageFormat png;
+        auto f = dir.getChildFile(juce::String("EPINOX-ATMOS-v") + JucePlugin_VersionString + "-layer-" + engNames[eng] + ".png");
         f.deleteFile();
         juce::FileOutputStream os(f);
         png.writeImageToStream(img, os);
@@ -159,7 +174,8 @@ int main(int argc, char** argv) {
         AtmosProcessor p;
         EXPECT(JucePlugin_IsSynth == 1, "precisa ser instrumento");
         EXPECT(p.acceptsMidi() && !p.producesMidi() && !p.isMidiEffect(), "MIDI in, sem MIDI out");
-        EXPECT(p.getTotalNumInputChannels() == 0 && p.getTotalNumOutputChannels() == 2, "sem entrada, saida estereo");
+        EXPECT(p.getTotalNumInputChannels() == 0 && p.getTotalNumOutputChannels() == 2, "sem entrada (sidechain desligado por padrao), saida estereo");
+        EXPECT(p.getBusCount(true) == 1, "um barramento de sidechain opcional");
         EXPECT(p.getLatencySamples() == 0, "latencia declarada 0");
         EXPECT(p.getName() == "EPINOX ATMOS", "nome");
         EXPECT(p.getNumPrograms() == kNumFactoryPresets, "programas = presets de fabrica");
@@ -218,8 +234,8 @@ int main(int argc, char** argv) {
                 EXPECT(fin && pk < 1.0f && rmsOf(o.l, o.l.size() / 2, o.l.size()) > 0.005, juce::String(sr) + " Hz, bloco " + juce::String(bs));
             }
         AtmosProcessor m;
-        juce::AudioProcessor::BusesLayout lay;
-        lay.outputBuses.add(juce::AudioChannelSet::mono());
+        auto lay = m.getBusesLayout();
+        lay.outputBuses.getReference(0) = juce::AudioChannelSet::mono();
         EXPECT(m.checkBusesLayoutSupported(lay), "saida mono aceita");
         m.setBusesLayout(lay);
         m.loadFactoryPreset(1);
@@ -315,11 +331,11 @@ int main(int argc, char** argv) {
         ed->setSize(AtmosEditor::kBaseW, AtmosEditor::kBaseH);
         for (int pg = 0; pg < AtmosEditor::numPages; ++pg)
             for (int layer = 0; layer < (pg == AtmosEditor::pageLayer ? 4 : 1); ++layer)
-                for (int eng = 0; eng < (pg == AtmosEditor::pageLayer ? 2 : 1); ++eng) {
+                for (int eng = 0; eng < (pg == AtmosEditor::pageLayer ? kNumEngines : 1); ++eng) {
                     p.setParamPlain(layerBase(layer) + L::engine, float(eng));
                     ae->selectLayer(layer);
                     ae->showPage(pg);
-                    pump(60);
+                    ae->refreshNow();
                     const auto ctrls = ae->visibleControls();
                     const auto area = juce::Rectangle<int>(0, 0, AtmosEditor::kBaseW, AtmosEditor::kBaseH);
                     int outside = 0, overlaps = 0;
@@ -349,6 +365,144 @@ int main(int argc, char** argv) {
         ae->selectLayer(2);
         ae->showPage(AtmosEditor::pageLayer);
         EXPECT(ae->selectedLayer() == 2 && ae->currentPage() == AtmosEditor::pageLayer, "selecao de camada");
+    }
+
+    // ---------------- 10. v1.0: amostra do usuario (WAV), tabela importada, estado, MIDI Learn, Undo/Redo, sidechain, gerador, busca
+    {
+        const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+        const auto wav = tmp.getChildFile("atmos-check-saw.wav");
+        {
+            // dente de serra 2048 amostras x 8 quadros (vira tabela) e tambem amostra de 1 s em 220 Hz
+            juce::AudioBuffer<float> b(1, 48000);
+            for (int i = 0; i < 48000; ++i) b.setSample(0, i, 0.6f * float(2.0 * std::fmod(220.0 * i / 48000.0, 1.0) - 1.0));
+            wav.deleteFile();
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::OutputStream> os(wav.createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.get(), 48000.0, 1, 24, {}, 0));
+            if (w) { os.release(); w->writeFromAudioSampleBuffer(b, 0, 48000); }
+        }
+        AtmosProcessor p;
+        p.loadFactoryPreset(0);
+        juce::String err;
+        EXPECT(p.loadLayerSample(0, wav, err), "carregar WAV: " + err);
+        EXPECT(p.layerSampleName(0) == "atmos-check-saw", "nome da amostra: " + p.layerSampleName(0));
+        p.setParamPlain(layerBase(0) + L::engine, 4.0f);
+        p.setParamPlain(layerBase(0) + L::smpSrc, 0.0f);
+        p.setParamPlain(layerBase(0) + L::smpRoot, 57.0f);   // A3 = 220 Hz
+        const std::vector<std::tuple<double, int, int>> notes = {{0.01, 57, 100}, {0.01, 64, 100}, {1.2, 57, 0}, {1.2, 64, 0}};
+        auto a = renderProc(p, 48000.0, 480, 2.0, notes);
+        {
+            auto e = std::make_unique<Engine>();
+            e->prepare(48000.0, 480);
+            e->params = procValues(p);
+            e->setEvolutionCurve(p.getCurve());
+            e->setUserSample(0, p.layerSampleData(0));
+            Rendered b;
+            b.l.resize(a.l.size());
+            b.r.resize(a.l.size());
+            std::vector<MidiEvent> ev;
+            Transport tr;
+            tr.bpm = 120.0;
+            for (long done = 0; done < long(a.l.size()); done += 480) {
+                ev.clear();
+                for (auto& [t, note, vel] : notes) {
+                    const long at = long(t * 48000.0);
+                    if (at >= done && at < done + 480) ev.push_back({int(at - done), uint8_t(vel > 0 ? 0x90 : 0x80), uint8_t(note), uint8_t(std::max(0, vel))});
+                }
+                e->process(b.l.data() + done, b.r.data() + done, 480, ev.data(), int(ev.size()), tr);
+            }
+            float d = 0;
+            for (size_t i = 0; i < a.l.size(); ++i) d = std::max(d, std::abs(a.l[i] - b.l[i]));
+            EXPECT(d == 0.0f, "SAMPLE do usuario: plugin igual ao nucleo (" + juce::String(d) + ")");
+        }
+        EXPECT(rmsOf(a.l, 24000, 48000) > 0.01, "SAMPLE do usuario toca");
+        EXPECT(p.loadLayerWavetable(1, wav, err), "importar tabela: " + err);
+        EXPECT(p.layerWavetableName(1).isNotEmpty(), "nome da tabela");
+        p.startMidiLearn(P::mDepth);
+        {
+            juce::MidiBuffer mb;
+            mb.addEvent(juce::MidiMessage::controllerEvent(1, 74, 127), 0);
+            juce::AudioBuffer<float> buf(2, 256);
+            p.processBlock(buf, mb);
+            EXPECT(p.midiLearnCC(P::mDepth) == 74 && !p.midiLearnPending(), "MIDI Learn liga o CC 74");
+            juce::MidiBuffer m2;
+            m2.addEvent(juce::MidiMessage::controllerEvent(1, 74, 0), 0);
+            p.processBlock(buf, m2);
+            EXPECT(procValues(p)[P::mDepth] < 0.01f, "CC 74 controla o DEPTH");
+        }
+        // estado: amostra, tabela e MIDI Learn voltam ao reabrir o projeto
+        juce::MemoryBlock st;
+        p.getStateInformation(st);
+        AtmosProcessor q;
+        q.setStateInformation(st.getData(), int(st.getSize()));
+        EXPECT(q.layerSampleName(0) == "atmos-check-saw" && q.layerWavetableName(1).isNotEmpty(), "amostra e tabela restauradas no projeto");
+        EXPECT(q.midiLearnCC(P::mDepth) == 74, "MIDI Learn restaurado no projeto");
+        q.clearAllMidiLearn();
+        EXPECT(q.numMidiLearn() == 0, "limpar MIDI Learn");
+        // undo / redo
+        q.trackUndo(false);
+        q.noteUserInteraction();
+        const float before = procValues(q)[P::mSpace];
+        q.setParamPlain(P::mSpace, 0.93f);
+        q.trackUndo(false);
+        EXPECT(q.canUndo(), "UNDO disponivel depois de editar");
+        q.undo();
+        EXPECT(std::abs(procValues(q)[P::mSpace] - before) < 1e-4f, "UNDO volta o valor");
+        q.redo();
+        EXPECT(std::abs(procValues(q)[P::mSpace] - 0.93f) < 1e-4f, "REDO refaz");
+        wav.deleteFile();
+    }
+    // sidechain: ducking pelo audio da entrada auxiliar
+    {
+        AtmosProcessor p;
+        p.loadFactoryPreset(1);
+        juce::AudioProcessor::BusesLayout lay;
+        lay.inputBuses.add(juce::AudioChannelSet::stereo());
+        lay.outputBuses.add(juce::AudioChannelSet::stereo());
+        EXPECT(p.checkBusesLayoutSupported(lay), "sidechain estereo aceito");
+        p.setBusesLayout(lay);
+        p.setParamPlain(P::mfOn, 1.0f);
+        p.setParamPlain(P::mfDuck, 1.0f);
+        p.setParamPlain(P::mfDuckMode, 2.0f);
+        p.prepareToPlay(48000.0, 512);
+        double quiet = 0, loud = 0;
+        for (int blk = 0; blk < 300; ++blk) {
+            juce::AudioBuffer<float> buf(2, 512);   // entrada (sidechain) e saida dividem os canais 0 e 1
+            buf.clear();
+            const bool kick = blk >= 200;
+            if (kick) for (int i = 0; i < 512; ++i) { buf.setSample(0, i, 0.8f); buf.setSample(1, i, 0.8f); }
+            juce::MidiBuffer mb;
+            if (blk == 0) mb.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+            p.processBlock(buf, mb);
+            double acc = 0;
+            for (int i = 0; i < 512; ++i) acc += double(buf.getSample(0, i)) * buf.getSample(0, i);
+            if (blk >= 150 && blk < 200) quiet += acc;
+            if (blk >= 250) loud += acc;
+        }
+        EXPECT(loud < quiet * 0.5, "sidechain abaixa a atmosfera (" + juce::String(loud / std::max(1e-12, quiet)) + ")");
+    }
+    // gerador: roda na thread de fundo e aplica na interface
+    {
+        AtmosProcessor p;
+        p.gen.category = 3;
+        p.gen.seed = 1234;
+        p.startGenerate();
+        bool done = false;
+        for (int i = 0; i < 600 && !done; ++i) { juce::Thread::sleep(50); done = p.applyGenerateResult(); }
+        EXPECT(done, "GENERATE termina e aplica");
+        EXPECT(p.getPresetName().isNotEmpty(), "nome depois de gerar");
+        auto o = renderProc(p, 48000.0, 512, 6.0, {{0.0, 48, 100}, {0.0, 55, 100}, {0.0, 60, 100}, {0.0, 63, 100}});
+        const double db = 20.0 * std::log10(std::max(1e-9, std::sqrt(0.5 * (std::pow(rmsOf(o.l, 4 * 48000, 6 * 48000), 2) + std::pow(rmsOf(o.r, 4 * 48000, 6 * 48000), 2)))));
+        EXPECT(db > -24.0 && db < -16.0, "nivel do gerado " + juce::String(db, 1) + " dBFS");
+    }
+    // busca de presets
+    {
+        AtmosProcessor p;
+        std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
+        auto* ae = dynamic_cast<AtmosEditor*>(ed.get());
+        EXPECT(ae->searchPresets("nebula").size() >= 1, "busca por nome");
+        EXPECT(ae->searchPresets("granular").size() >= 8, "busca por familia");
+        EXPECT(ae->searchPresets("zzzzqqq").isEmpty(), "busca sem resultado");
     }
 
 #if JUCE_WINDOWS

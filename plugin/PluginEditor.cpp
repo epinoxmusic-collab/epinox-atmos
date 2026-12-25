@@ -201,7 +201,23 @@ Knob::Knob(AtmosProcessor& p, int paramIndex, const juce::String& label, const j
     };
     addAndMakeVisible(value);
     slider.onValueChange = [this] { refreshValue(); };
+    slider.addMouseListener(this, false);
     attachTo(paramIndex);
+}
+void Knob::mouseDown(const juce::MouseEvent& e) {
+    if (!e.mods.isPopupMenu()) return;
+    juce::PopupMenu m;
+    const int cc = proc.midiLearnCC(pid);
+    m.addSectionHeader(name);
+    m.addItem(1, "MIDI Learn (mexa um controle MIDI)");
+    m.addItem(2, cc >= 0 ? "Clear MIDI Learn (CC " + juce::String(cc) + ")" : "Clear MIDI Learn", cc >= 0);
+    m.addItem(3, "Valor padrao");
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [this](int r) {
+        if (r == 1) proc.startMidiLearn(pid);
+        if (r == 2) proc.clearMidiLearn(pid);
+        if (r == 3) { proc.noteUserInteraction(); proc.setParamPlain(pid, spec(pid).def); }
+        repaint();
+    });
 }
 void Knob::attachTo(int paramIndex) {
     pid = paramIndex;
@@ -225,6 +241,15 @@ void Knob::paint(juce::Graphics& g) {
     g.setColour(dimmed ? kDim : juce::Colour(0xffdfe7e2));
     g.setFont(uiFont(10.5f, true, 0.06f));
     g.drawFittedText(name, 0, d + 1, getWidth(), textH, juce::Justification::centred, 1);
+    // MIDI LEARN: aguardando (pisca) ou ligado a um CC
+    const bool waiting = proc.midiLearnPending() && proc.param(pid) && false;
+    (void) waiting;
+    const int cc = proc.midiLearnCC(pid);
+    if (cc >= 0) {
+        g.setColour(kLime);
+        g.setFont(uiFont(8.5f, true));
+        g.drawText("CC" + juce::String(cc), getWidth() - 30, 0, 30, 10, juce::Justification::centredRight);
+    }
 }
 
 // ------------------------------------------------------------------ Toggle / Choice
@@ -309,6 +334,9 @@ static void drawModeIcon(juce::Graphics& g, int mode, juce::Rectangle<float> r, 
             p.quadraticTo(x + w * 0.9f, y + h * 0.85f, x + w * 0.15f, y + h * 0.9f);
             p.startNewSubPath(x + w * 0.15f, y + h * 0.9f); p.lineTo(x + w * 0.65f, y + h * 0.35f);
             break;
+        case mGranular:   // pontos (graos)
+            for (int k = 0; k < 9; ++k) p.addEllipse(x + w * (0.15f + 0.35f * float(k % 3)) - 1.2f, y + h * (0.15f + 0.35f * float(k / 3)) - 1.2f, 2.4f, 2.4f);
+            break;
         case mEvolving:   // ciclo
             p.addCentredArc(cx, cy, w * 0.38f, h * 0.38f, 0.0f, 0.4f, 5.6f, true);
             p.startNewSubPath(cx + w * 0.22f, cy - h * 0.42f); p.lineTo(cx + w * 0.38f * std::sin(0.4f), cy - h * 0.38f * std::cos(0.4f)); p.lineTo(cx + w * 0.28f, cy - h * 0.12f);
@@ -325,8 +353,10 @@ void ModeList::paint(juce::Graphics& g) {
     const int cur = juce::roundToInt(proc.apvts.getRawParameterValue("mode")->load());
     shown = cur;
     const float rh = float(getHeight()) / float(kNumModes);
-    for (int i = 0; i < kNumModes; ++i) {
-        auto r = juce::Rectangle<float>(0, rh * float(i), float(getWidth()), rh).reduced(0, 2.0f);
+    for (int row = 0; row < kNumModes; ++row) {
+        const int i = kModeDisplayOrder[row];
+        const float rowF = float(row);
+        auto r = juce::Rectangle<float>(0, rh * rowF, float(getWidth()), rh).reduced(0, 1.5f);
         const bool on = i == cur;
         g.setColour(on ? kNeon.withAlpha(0.08f) : juce::Colour(0xff0d1214));
         g.fillRoundedRectangle(r, 5.0f);
@@ -358,7 +388,7 @@ void ModeList::paint(juce::Graphics& g) {
     }
 }
 void ModeList::mouseDown(const juce::MouseEvent& e) {
-    const int i = juce::jlimit(0, kNumModes - 1, int(float(e.y) / (float(getHeight()) / float(kNumModes))));
+    const int i = kModeDisplayOrder[juce::jlimit(0, kNumModes - 1, int(float(e.y) / (float(getHeight()) / float(kNumModes))))];
     auto* p = proc.param(P::mode);
     p->beginChangeGesture();
     proc.setParamPlain(P::mode, float(i));
@@ -381,7 +411,8 @@ void LayerList::paint(juce::Graphics& g) {
         const auto r = rowArea(l);
         const bool on = proc.apvts.getRawParameterValue(paramId(layerBase(l) + L::on).s)->load() > 0.5f;
         const bool sel = l == selected;
-        const bool noise = proc.apvts.getRawParameterValue(paramId(layerBase(l) + L::engine).s)->load() > 0.5f;
+        const int eng = juce::roundToInt(proc.apvts.getRawParameterValue(paramId(layerBase(l) + L::engine).s)->load());
+        static const char* engShort[5] = {"SYNTH", "NOISE", "WAVE", "GRAIN", "SAMPLE"};
         g.setColour(sel ? kNeon.withAlpha(0.07f) : juce::Colour(0xff0d1214));
         g.fillRoundedRectangle(r, 5.0f);
         g.setColour(sel ? kNeon.withAlpha(0.9f) : kEdge);
@@ -396,7 +427,7 @@ void LayerList::paint(juce::Graphics& g) {
         // icone do motor
         g.setColour(on ? kText : kDim);
         g.setFont(uiFont(9.5f, true, 0.05f));
-        g.drawText(noise ? "NOISE" : "SYNTH", juce::Rectangle<float>(r.getX() + 36.0f, r.getY(), 40.0f, r.getHeight()), juce::Justification::centred);
+        g.drawText(engShort[juce::jlimit(0, 4, eng)], juce::Rectangle<float>(r.getX() + 34.0f, r.getY(), 44.0f, r.getHeight()), juce::Justification::centred);
         g.setFont(uiFont(13.0f, true, 0.1f));
         g.setColour(on ? juce::Colours::white : kDim);
         g.drawText(names[l], juce::Rectangle<float>(r.getX() + 82.0f, r.getY(), 80.0f, r.getHeight()), juce::Justification::centredLeft);
@@ -908,8 +939,118 @@ void MatrixPanel::paint(juce::Graphics& g) {
 
 }  // namespace ui
 
+namespace ui {
+
+void SpectrumView::paint(juce::Graphics& g) {
+    const auto b = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(0xff090d0e));
+    g.fillRoundedRectangle(b, 4.0f);
+    g.setColour(kEdge);
+    g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 1.0f);
+    const bool on = proc.apvts.getRawParameterValue("sp_on")->load() > 0.5f;
+    const auto in = b.reduced(4.0f, 6.0f);
+    juce::Path p, f;
+    for (int k = 0; k < 64; ++k) {
+        const float v = proc.coreEngine().spectralBand(k);
+        smooth[size_t(k)] = std::max(v, smooth[size_t(k)] * 0.86f);
+        const float db = juce::jlimit(-60.0f, 0.0f, gainToDb(smooth[size_t(k)] + 1e-6f));
+        const float x = in.getX() + in.getWidth() * float(k) / 63.0f, y = in.getBottom() - in.getHeight() * (db + 60.0f) / 60.0f;
+        if (k == 0) { p.startNewSubPath(x, y); f.startNewSubPath(x, in.getBottom()); f.lineTo(x, y); }
+        else { p.lineTo(x, y); f.lineTo(x, y); }
+    }
+    f.lineTo(in.getRight(), in.getBottom());
+    f.closeSubPath();
+    const auto col = on ? kNeon : kNeonDim;
+    g.setGradientFill(juce::ColourGradient(col.withAlpha(0.45f), 0, in.getY(), col.withAlpha(0.03f), 0, in.getBottom(), false));
+    g.fillPath(f);
+    g.setColour(col.withAlpha(0.25f));
+    g.strokePath(p, juce::PathStrokeType(4.0f));
+    g.setColour(col);
+    g.strokePath(p, juce::PathStrokeType(1.4f));
+    if (!on) {
+        g.setColour(kDim);
+        g.setFont(uiFont(11.0f));
+        g.drawText("OFF", b, juce::Justification::centred);
+    }
+}
+
+void ParticleView::paint(juce::Graphics& g) {
+    const auto b = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(0xff060908));
+    g.fillRoundedRectangle(b, 4.0f);
+    const int grains = proc.coreEngine().activeGrains();
+    const bool on = proc.apvts.getRawParameterValue("pt_on")->load() > 0.5f;
+    juce::Random r(42);
+    const int n = juce::jlimit(0, 400, grains * 3 + (on ? 20 : 0));
+    for (int i = 0; i < n; ++i) {
+        const float a = r.nextFloat() * 6.283f, d = std::pow(r.nextFloat(), 0.6f);
+        const float x = b.getCentreX() + std::cos(a + t * (0.2f + r.nextFloat())) * d * b.getWidth() * 0.48f;
+        const float y = b.getCentreY() + std::sin(a * 1.3f + t * 0.3f) * d * b.getHeight() * 0.3f - (x - b.getCentreX()) * 0.25f;
+        g.setColour((i % 5 == 0 ? kLime : kNeon).withAlpha(0.25f + 0.6f * r.nextFloat()));
+        const float sz = 0.8f + 1.6f * r.nextFloat();
+        g.fillEllipse(x, y, sz, sz);
+    }
+    g.setColour(kDim);
+    g.setFont(uiFont(9.5f));
+    g.drawText(juce::String(grains) + " graos", b.reduced(4, 2), juce::Justification::bottomRight);
+}
+
+void LiveBar::paint(juce::Graphics& g) {
+    const auto b = getLocalBounds().toFloat();
+    const float v = juce::jlimit(0.0f, 1.0f, get ? get() : 0.0f);
+    g.setColour(kDim);
+    g.setFont(uiFont(10.5f, true, 0.1f));
+    g.drawText(label, b.withHeight(14), juce::Justification::centredLeft);
+    const auto bar = juce::Rectangle<float>(b.getX(), b.getY() + 18, b.getWidth(), 8);
+    g.setColour(kTrack);
+    g.fillRoundedRectangle(bar, 3.0f);
+    g.setGradientFill(juce::ColourGradient(kNeonDim, bar.getX(), 0, kLime, bar.getRight(), 0, false));
+    g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * v), 3.0f);
+    g.setColour(kText);
+    g.setFont(uiFont(10.5f));
+    g.drawText(juce::String(juce::roundToInt(v * 100.0f)) + "%", b.withHeight(14), juce::Justification::centredRight);
+}
+
+}  // namespace ui
+
 // ====================================================================================================== editor
 using namespace ui;
+
+ui::Knob* AtmosEditor::knob(juce::Component& parent, int pid, const juce::String& name, const juce::String& tip, juce::Rectangle<int> b) {
+    auto* k = own(new Knob(proc, pid, name, tip));
+    k->setBounds(b);
+    parent.addAndMakeVisible(k);
+    return k;
+}
+ui::Toggle* AtmosEditor::toggle(juce::Component& parent, int pid, const juce::String& txt, const juce::String& tip, juce::Rectangle<int> b) {
+    auto* t = own(new Toggle(proc, pid, txt, tip));
+    t->setBounds(b);
+    parent.addAndMakeVisible(t);
+    return t;
+}
+ui::Choice* AtmosEditor::choice(juce::Component& parent, int pid, const juce::String& tip, juce::Rectangle<int> b) {
+    auto* c = own(new Choice(proc, pid, tip));
+    c->setBounds(b);
+    parent.addAndMakeVisible(c);
+    return c;
+}
+juce::TextButton* AtmosEditor::button(juce::Component& parent, const juce::String& txt, const juce::String& tip, juce::Rectangle<int> b, std::function<void()> fn) {
+    auto* t = own(new juce::TextButton(txt));
+    t->setTooltip(tip);
+    t->setBounds(b);
+    t->onClick = std::move(fn);
+    parent.addAndMakeVisible(t);
+    return t;
+}
+juce::Label* AtmosEditor::label(juce::Component& parent, const juce::String& txt, juce::Rectangle<int> b, float size) {
+    auto* l = own(new juce::Label("", txt));
+    l->setFont(uiFont(size, true, 0.18f));
+    l->setColour(juce::Label::textColourId, kText);
+    l->setBounds(b);
+    l->setInterceptsMouseClicks(false, false);
+    parent.addAndMakeVisible(l);
+    return l;
+}
 
 AtmosEditor::AtmosEditor(AtmosProcessor& p) : AudioProcessorEditor(&p), proc(p) {
     setLookAndFeel(&look);
@@ -917,159 +1058,63 @@ AtmosEditor::AtmosEditor(AtmosProcessor& p) : AudioProcessorEditor(&p), proc(p) 
     root.ed = this;
     addAndMakeVisible(root);
 
-    auto own = [this](auto* c) -> decltype(c) { owned.emplace_back(c); return c; };
-    auto knob = [&](juce::Component& parent, int pid, const juce::String& name, const juce::String& tip, juce::Rectangle<int> b) {
-        auto* k = own(new Knob(proc, pid, name, tip));
-        k->setBounds(b);
-        parent.addAndMakeVisible(k);
-        return k;
-    };
-    auto toggle = [&](juce::Component& parent, int pid, const juce::String& txt, const juce::String& tip, juce::Rectangle<int> b) {
-        auto* t = own(new Toggle(proc, pid, txt, tip));
-        t->setBounds(b);
-        parent.addAndMakeVisible(t);
-        return t;
-    };
-    auto choice = [&](juce::Component& parent, int pid, const juce::String& tip, juce::Rectangle<int> b) {
-        auto* c = own(new Choice(proc, pid, tip));
-        c->setBounds(b);
-        parent.addAndMakeVisible(c);
-        return c;
-    };
-
-    // ---------------- coluna esquerda
-    modes.setBounds(36, 178, 304, 214);
+    // ---------------- esquerda
+    modes.setBounds(36, 176, 304, 212);
     root.addAndMakeVisible(modes);
     layers.setBounds(36, 432, 304, 128);
     layers.onSelect = [this](int l) { selectLayer(l); showPage(pageLayer); };
     root.addAndMakeVisible(layers);
-    addLayer.setBounds(318, 408, 26, 20);
-    addLayer.setTooltip("Liga a proxima camada desligada");
-    addLayer.onClick = [this] {
+    button(root, "+", "Liga a proxima camada desligada", {318, 408, 26, 20}, [this] {
         for (int l = 0; l < 4; ++l) {
             const int pi = layerBase(l) + L::on;
-            if (proc.param(pi)->getValue() < 0.5f) { proc.setParamPlain(pi, 1.0f); selectLayer(l); showPage(pageLayer); break; }
+            if (proc.param(pi)->getValue() < 0.5f) { proc.noteUserInteraction(); proc.setParamPlain(pi, 1.0f); selectLayer(l); showPage(pageLayer); break; }
         }
-    };
-    root.addAndMakeVisible(addLayer);
+    });
 
-    // ---------------- centro: motor da camada + paginas
-    engSynth.setBounds(388, 150, 124, 26);
-    engNoise.setBounds(518, 150, 124, 26);
-    engSynth.setTooltip("Motor da camada selecionada: SYNTH (osciladores)");
-    engNoise.setTooltip("Motor da camada selecionada: NOISE (COSMIC NOISE ENGINE)");
-    engSynth.onClick = [this] { proc.setParamPlain(layerBase(layerSel) + L::engine, 0.0f); updateLayerPageVisibility(); };
-    engNoise.onClick = [this] { proc.setParamPlain(layerBase(layerSel) + L::engine, 1.0f); updateLayerPageVisibility(); };
-    root.addAndMakeVisible(engSynth);
-    root.addAndMakeVisible(engNoise);
-    static const char* pageNames[numPages] = {"NEBULA", "LAYER", "MOD", "FX", "VOICE"};
+    // ---------------- centro: motor da camada selecionada
+    static const char* engNames[5] = {"SYNTH", "NOISE", "WAVETABLE", "GRANULAR", "SAMPLE"};
+    static const char* engTips[5] = {"Osciladores (subtrativo e aditivo)", "COSMIC NOISE ENGINE", "Tabelas de ondas (10 bancos + importar)",
+                                     "Sintese granular a partir de uma fonte", "Reproducao de audio (WAV/AIFF, arraste e solte)"};
+    for (int i = 0; i < 5; ++i) {
+        auto& t = engTabs[size_t(i)];
+        t.setButtonText(engNames[i]);
+        t.setTooltip(juce::String("Motor da camada selecionada: ") + engTips[i]);
+        t.setBounds(384 + i * 112, 150, 108, 26);
+        t.onClick = [this, i] { proc.noteUserInteraction(); proc.setParamPlain(layerBase(layerSel) + L::engine, float(i)); updateLayerPageVisibility(); showPage(pageLayer); };
+        root.addAndMakeVisible(t);
+    }
+    const juce::Rectangle<int> display(376, 184, 688, 268);
+    nebula.setBounds(display);
+    root.addAndMakeVisible(nebula);
+    static const char* pageNames[numPages] = {"NEBULA", "LAYER", "MOD", "MOTION", "ADV", "FX", "TENSION", "TONAL", "MIX", "GEN", "VOICE"};
+    static const char* pageTips[numPages] = {"Visualizador da atmosfera", "Parametros da camada selecionada", "LFO 1, LFO 2 e LFO da camada",
+                                             "INFINITE MOTION e filtro global", "Avancado: PARTICLE e SPECTRAL", "DRIVE, CHORUS, DELAY e REVERB",
+                                             "TENSION ENGINE", "TONALITY ENGINE (tom, escala, intervalos)", "MIX FIT e DUCKING", "ATMOS GENERATOR",
+                                             "Vozes, qualidade, estereo, saida e MIDI Learn"};
+    for (int i = 1; i < numPages; ++i) {
+        pages[size_t(i)].setBounds(display.withTrimmedTop(32));
+        root.addChildComponent(pages[size_t(i)]);
+    }
     for (int i = 0; i < numPages; ++i) {
         auto& t = pageTabs[size_t(i)];
         t.setButtonText(pageNames[i]);
-        t.setClickingTogglesState(false);
-        t.setBounds(732 + i * 66, 150, 62, 26);
+        t.setTooltip(pageTips[i]);
+        t.setBounds(382 + i * 61, 189, 57, 22);
         t.onClick = [this, i] { showPage(i); };
         root.addAndMakeVisible(t);
-    }
-    pageTabs[0].setTooltip("Visualizador da atmosfera");
-    pageTabs[1].setTooltip("Parametros da camada selecionada");
-    pageTabs[2].setTooltip("LFO 1 e LFO 2 completos");
-    pageTabs[3].setTooltip("DRIVE, CHORUS, DELAY e REVERB completos");
-    pageTabs[4].setTooltip("Vozes, qualidade, estereo e saida");
-    const juce::Rectangle<int> display(376, 184, 688, 254);
-    nebula.setBounds(display);
-    root.addAndMakeVisible(nebula);
-    for (int i = 1; i < numPages; ++i) {
-        pages[size_t(i)].setBounds(display);
-        root.addChildComponent(pages[size_t(i)]);
     }
     // macros
     struct M { int pid; const char* name; const char* tip; };
     const M ms[6] = {{P::mDepth, "DEPTH", "Profundidade: distancia, graves, reverb e largura"},
                      {P::mEvolution, "EVOLUTION", "Intensidade das transformacoes: EVOLUTION, troca de camadas, profundidade da modulacao"},
                      {P::mEmotion, "EMOTION", "Personalidade harmonica: brilho, harmonicos, shimmer, tensao (depende do modo)"},
-                     {P::mDensity, "DENSITY", "Quantidade de elementos: unison, ruido, camadas C/D, chorus"},
-                     {P::mMotion, "MOTION", "Movimento interno: INFINITE MOTION, LFOs, auto pan"},
+                     {P::mDensity, "DENSITY", "Quantidade de elementos: unison, ruido, graos, camadas C/D, chorus"},
+                     {P::mMotion, "MOTION", "Movimento interno: INFINITE MOTION, LFOs, auto pan, varredura dos graos"},
                      {P::mSpace, "SPACE", "Espacialidade: reverb, decay, delay e largura"}};
-    for (int i = 0; i < 6; ++i) {
-        auto* k = own(new Knob(proc, ms[i].pid, ms[i].name, juce::String(ms[i].tip) + "\n50% = neutro"));
-        k->setBounds(396 + i * 110, 448, 96, 116);
-        root.addAndMakeVisible(k);
-    }
+    for (int i = 0; i < 6; ++i) knob(root, ms[i].pid, ms[i].name, juce::String(ms[i].tip) + "\n50% = neutro", {396 + i * 110, 458, 96, 106});
 
     buildLayerPage();
-
-    // ---------------- pagina MOD (LFO 1 e LFO 2 completos)
-    {
-        auto& pg = pages[size_t(pageMod)];
-        for (int k = 0; k < 2; ++k) {
-            const int b = k == 0 ? P::l1Shape : P::l2Shape;
-            const int y = 8 + k * 122;
-            auto* lbl = own(new juce::Label("", k == 0 ? "LFO 1" : "LFO 2"));
-            lbl->setFont(uiFont(13.0f, true, 0.2f));
-            lbl->setBounds(10, y, 70, 22);
-            pg.addAndMakeVisible(lbl);
-            choice(pg, b, "Forma de onda", {10, y + 26, 150, 24});
-            toggle(pg, b + 1, "SYNC", "Sincroniza com o BPM", {10, y + 56, 72, 24});
-            choice(pg, b + 3, "Divisao (com SYNC)", {88, y + 56, 72, 24});
-            toggle(pg, b + 9, "RETRIG", "Recomeca a cada nota (quando nenhuma outra esta segurada)", {10, y + 86, 72, 24});
-            toggle(pg, b + 10, "BIPOLAR", "Bipolar (-1..+1) ou unipolar (0..1)", {88, y + 86, 72, 24});
-            const char* names[6] = {"RATE", "DEPTH", "PHASE", "FADE IN", "DELAY", "SMOOTH"};
-            const int offs[6] = {2, 4, 5, 6, 7, 8};
-            for (int j = 0; j < 6; ++j) knob(pg, b + offs[j], names[j], juce::String("LFO ") + juce::String(k + 1) + ": " + names[j], {176 + j * 84, y, 78, 110});
-        }
-    }
-    // ---------------- pagina FX
-    {
-        auto& pg = pages[size_t(pageFx)];
-        struct Cell { int on, type; const char* name; std::vector<std::pair<int, const char*>> knobs; };
-        const Cell cells[4] = {
-            {P::drOn, P::drType, "DRIVE", {{P::drAmount, "DRIVE"}, {P::drTone, "TONE"}, {P::drMix, "MIX"}}},
-            {P::chOn, -1, "CHORUS", {{P::chRate, "RATE"}, {P::chDepth, "DEPTH"}, {P::chFb, "FEEDBACK"}, {P::chStereo, "STEREO"}, {P::chMix, "MIX"}}},
-            {P::dlOn, P::dlType, "DELAY", {{P::dlTime, "TIME"}, {P::dlFb, "FEEDBACK"}, {P::dlLowCut, "LO CUT"}, {P::dlHighCut, "HI CUT"}, {P::dlMod, "MOD"}, {P::dlMix, "MIX"}}},
-            {P::rvOn, P::rvType, "REVERB", {{P::rvSize, "SIZE"}, {P::rvDecay, "DECAY"}, {P::rvPreDelay, "PRE"}, {P::rvDamp, "DAMP"}, {P::rvDiff, "DIFF"},
-                                            {P::rvLowCut, "LO CUT"}, {P::rvHighCut, "HI CUT"}, {P::rvMix, "MIX"}}},
-        };
-        for (int i = 0; i < 4; ++i) {
-            const int cx = (i % 2) * 344, cy = (i / 2) * 127;
-            toggle(pg, cells[i].on, cells[i].name, juce::String("Liga/desliga o ") + cells[i].name, {cx + 6, cy + 4, 84, 22});
-            if (cells[i].type >= 0) choice(pg, cells[i].type, "Tipo", {cx + 96, cy + 4, 128, 22});
-            if (cells[i].on == P::dlOn) toggle(pg, P::dlSync, "SYNC", "Tempo sincronizado com o BPM", {cx + 230, cy + 4, 50, 22});
-            if (cells[i].on == P::dlOn) choice(pg, P::dlDiv, "Divisao (com SYNC)", {cx + 284, cy + 4, 56, 22});
-            const auto& ks = cells[i].knobs;
-            const int kw = std::min(68, 340 / int(ks.size()));
-            for (size_t j = 0; j < ks.size(); ++j) {
-                auto* k = knob(pg, ks[j].first, ks[j].second, juce::String(cells[i].name) + ": " + ks[j].second, {cx + 4 + int(j) * kw, cy + 30, kw, 92});
-                if (ks[j].first == P::dlTime) delayTimeKnob = k;
-            }
-        }
-    }
-    // ---------------- pagina VOICE
-    {
-        auto& pg = pages[size_t(pageVoice)];
-        knob(pg, P::vGlide, "GLIDE", "Portamento (MONO/LEGATO)", {10, 8, 76, 104});
-        knob(pg, P::vBend, "BEND", "Alcance do pitch bend", {90, 8, 76, 104});
-        knob(pg, P::vLimit, "VOICES", "Limite de vozes (o modo de qualidade tambem limita: ECO 8, HIGH 12, ULTRA 16)", {170, 8, 76, 104});
-        knob(pg, P::msTune, "TUNE", "Afinacao geral", {250, 8, 76, 104});
-        knob(pg, P::stWidth, "WIDTH", "Largura estereo geral (0 = mono)", {330, 8, 76, 104});
-        knob(pg, P::stLowFreq, "LOW MONO", "Abaixo desta frequencia o som fica mono", {410, 8, 76, 104});
-        auto* ql = own(new juce::Label("", "QUALITY"));
-        ql->setFont(uiFont(11.0f, true, 0.1f));
-        ql->setBounds(500, 10, 180, 18);
-        pg.addAndMakeVisible(ql);
-        choice(pg, P::vQuality, "ECO: menos vozes e unison (CPU baixa) / HIGH / ULTRA: mais vozes e unison", {500, 30, 180, 24});
-        toggle(pg, P::stLowMono, "LOW MONO", "Graves em mono (compatibilidade com sistemas mono e pistas)", {500, 60, 88, 24});
-        toggle(pg, P::msProtect, "PROTECT", "Protecao de saida (limitador suave, nada passa de -0.2 dBFS)", {592, 60, 88, 24});
-        auto* vq = own(new juce::ComboBox());
-        vq->addItem("Visual: OFF", 1);
-        vq->addItem("Visual: LOW", 2);
-        vq->addItem("Visual: HIGH", 3);
-        vq->setSelectedId(proc.visualQuality() + 1, juce::dontSendNotification);
-        vq->onChange = [this, vq] { proc.setVisualQuality(vq->getSelectedId() - 1); };
-        vq->setTooltip("Qualidade da animacao (OFF/LOW economizam CPU da interface)");
-        vq->setBounds(500, 90, 180, 24);
-        pg.addAndMakeVisible(vq);
-    }
+    buildPages();
 
     // ---------------- direita: EVOLUTION
     evoOn = std::make_unique<Toggle>(proc, P::evoOn, "", "Liga/desliga o EVOLUTION ENGINE");
@@ -1099,53 +1144,21 @@ AtmosEditor::AtmosEditor(AtmosProcessor& p) : AudioProcessorEditor(&p), proc(p) 
     evoBars = std::make_unique<Choice>(proc, P::evoBars, "Duracao em compassos (com SYNC)");
     evoBars->setBounds(1352, 154, 62, 18);
     root.addAndMakeVisible(*evoBars);
-
-    // ---------------- direita: INFINITE MOTION
-    moSync = std::make_unique<Toggle>(proc, P::moSync, "SYNC", "Movimento preso ao BPM (compassos) em vez de Hz");
-    moSync->setBounds(1300, 304, 48, 20);
-    root.addAndMakeVisible(*moSync);
-    moBars = std::make_unique<Choice>(proc, P::moBars, "Velocidade em compassos (com SYNC)");
-    moBars->setBounds(1352, 304, 62, 20);
-    root.addAndMakeVisible(*moBars);
-    moAmount = std::make_unique<Knob>(proc, P::moAmount, "AMOUNT", "Quanto o som se move sozinho (afinacao, filtro, pan, harmonicos, nivel)");
-    moAmount->setBounds(1092, 328, 62, 96);
-    root.addAndMakeVisible(*moAmount);
-    moSpeed = std::make_unique<Knob>(proc, P::moSpeed, "SPEED", "Velocidade do movimento");
-    moSpeed->setBounds(1154, 328, 62, 96);
-    root.addAndMakeVisible(*moSpeed);
-    moComplex = std::make_unique<Knob>(proc, P::moComplex, "COMPLEX", "Complexidade (camadas de movimento)");
-    moComplex->setBounds(1216, 328, 62, 96);
-    root.addAndMakeVisible(*moComplex);
-    motionTrace.setBounds(1284, 330, 130, 62);
-    motionTrace.setTooltip("Movimento de cada camada ligada");
-    root.addAndMakeVisible(motionTrace);
-    {
-        auto* seedBar = own(new juce::Slider(juce::Slider::LinearBar, juce::Slider::TextBoxLeft));
-        seedBar->setColour(juce::Slider::textBoxTextColourId, kText);
-        seedBar->setTooltip("RANDOM SEED: o mesmo numero repete o mesmo movimento (salvo no preset)");
-        struct AttHolder final : juce::Component { std::unique_ptr<SliderAtt> a; };
-        auto* h = new AttHolder();
-        h->a = std::make_unique<SliderAtt>(proc.apvts, "mo_seed", *seedBar);
-        owned.emplace_back(h);
-        seedBar->setBounds(1284, 398, 130, 22);
-        seedBar->setTextValueSuffix("  seed");
-        root.addAndMakeVisible(seedBar);
-    }
-
-    // ---------------- direita: GLOBAL FILTER
-    gfType = std::make_unique<Choice>(proc, P::gfType, "Filtro global (depois da soma das camadas)");
-    gfType->setBounds(1288, 442, 126, 22);
-    root.addAndMakeVisible(*gfType);
-    globalGraph = std::make_unique<FilterGraph>(proc, P::gfType, P::gfCutoff, P::gfReso);
-    globalGraph->setBounds(1094, 472, 184, 86);
-    globalGraph->setTooltip("Resposta real do filtro (impulso medido)");
-    root.addAndMakeVisible(*globalGraph);
-    gfCut = std::make_unique<Knob>(proc, P::gfCutoff, "CUTOFF", "Corte do filtro global");
-    gfCut->setBounds(1284, 468, 64, 92);
-    root.addAndMakeVisible(*gfCut);
-    gfReso = std::make_unique<Knob>(proc, P::gfReso, "RESO", "Ressonancia do filtro global");
-    gfReso->setBounds(1350, 468, 64, 92);
-    root.addAndMakeVisible(*gfReso);
+    // ---------------- direita: PARTICLE ENGINE
+    toggle(root, P::ptOn, "", "Liga/desliga o PARTICLE ENGINE (nuvem de graos tirada do proprio som)", {1094, 304, 24, 24});
+    choice(root, P::ptMode, "Modo das particulas", {1098, 332, 186, 22});
+    knob(root, P::ptGrain, "GRAIN", "Tamanho dos graos (5 a 2000 ms)", {1092, 358, 64, 68});
+    knob(root, P::ptSpread, "SPREAD", "Distribuicao no tempo e no estereo", {1156, 358, 64, 68});
+    knob(root, P::ptMix, "MIX", "Intensidade da nuvem de particulas", {1220, 358, 64, 68});
+    particleView.setBounds(1290, 306, 124, 116);
+    root.addAndMakeVisible(particleView);
+    // ---------------- direita: SPECTRAL MORPH
+    toggle(root, P::spOn, "", "Liga/desliga o SPECTRAL MORPH (STFT: muda o espectro de verdade)", {1094, 442, 24, 24});
+    spectrumView.setBounds(1094, 470, 206, 90);
+    spectrumView.setInterceptsMouseClicks(false, false);
+    root.addAndMakeVisible(spectrumView);
+    knob(root, P::spMorph, "MORPH", "Quanto do som passa pela transformacao espectral", {1304, 464, 56, 96});
+    knob(root, P::spTone, "TONE", "Inclinacao espectral (50% = neutro)", {1360, 464, 56, 96});
 
     // ---------------- baixo: ENVELOPE
     env1Btn.setBounds(244, 580, 52, 22);
@@ -1193,33 +1206,24 @@ AtmosEditor::AtmosEditor(AtmosProcessor& p) : AudioProcessorEditor(&p), proc(p) 
     for (auto* k : {lfoRate.get(), lfoDepth.get(), lfoFade.get()}) { k->setBounds(lx, 636, 66, 82); root.addAndMakeVisible(k); lx += 66; }
     lfoView.setBounds(578, 644, 120, 66);
     root.addAndMakeVisible(lfoView);
-    // ---------------- baixo: MATRIZ
     matrix.setBounds(720, 574, 352, 146);
     root.addAndMakeVisible(matrix);
     // ---------------- baixo: FX
     fxPower.getProperties().set("power", true);
-    fxPower.setClickingTogglesState(false);
     fxPower.setBounds(1094, 580, 24, 24);
     fxPower.setTooltip("Liga/desliga todos os efeitos (DRIVE, CHORUS, DELAY, REVERB)");
     fxPower.onClick = [this] {
+        proc.noteUserInteraction();
         const bool any = proc.param(P::drOn)->getValue() > 0.5f || proc.param(P::chOn)->getValue() > 0.5f || proc.param(P::dlOn)->getValue() > 0.5f ||
                          proc.param(P::rvOn)->getValue() > 0.5f;
         for (int pi : {int(P::drOn), int(P::chOn), int(P::dlOn), int(P::rvOn)}) proc.setParamPlain(pi, any ? 0.0f : 1.0f);
     };
     root.addAndMakeVisible(fxPower);
-    {
-        auto* edit = own(new juce::TextButton("EDIT"));
-        edit->setBounds(1362, 580, 50, 22);
-        edit->setTooltip("Abre todos os parametros dos efeitos");
-        edit->onClick = [this] { showPage(pageFx); };
-        root.addAndMakeVisible(edit);
-    }
-    fxDrive = std::make_unique<Knob>(proc, P::drAmount, "DRIVE", "Saturacao (liga o DRIVE no FX)");
-    fxChorus = std::make_unique<Knob>(proc, P::chMix, "CHORUS", "Chorus (mix)");
-    fxDelay = std::make_unique<Knob>(proc, P::dlMix, "DELAY", "Delay (mix)");
-    fxReverb = std::make_unique<Knob>(proc, P::rvMix, "REVERB", "Reverb (mix)");
-    int fx = 1092;
-    for (auto* k : {fxDrive.get(), fxChorus.get(), fxDelay.get(), fxReverb.get()}) { k->setBounds(fx, 608, 80, 106); root.addAndMakeVisible(k); fx += 81; }
+    button(root, "EDIT", "Abre todos os parametros dos efeitos", {1362, 580, 50, 22}, [this] { showPage(pageFx); });
+    fxDrive = knob(root, P::drAmount, "DRIVE", "Saturacao", {1092, 608, 80, 106});
+    fxChorus = knob(root, P::chMix, "CHORUS", "Chorus (mix)", {1173, 608, 80, 106});
+    fxDelay = knob(root, P::dlMix, "DELAY", "Delay (mix)", {1254, 608, 80, 106});
+    fxReverb = knob(root, P::rvMix, "REVERB", "Reverb (mix)", {1335, 608, 80, 106});
 
     // ---------------- rodape
     abA.setBounds(34, 742, 46, 32);
@@ -1242,20 +1246,24 @@ AtmosEditor::AtmosEditor(AtmosProcessor& p) : AudioProcessorEditor(&p), proc(p) 
         });
     };
     for (auto* b : {&abA, &abB, &abMenu}) root.addAndMakeVisible(b);
-    presetPrev.setBounds(298, 742, 30, 32);
-    presetName.setBounds(332, 742, 280, 32);
-    presetNext.setBounds(616, 742, 30, 32);
-    presetSave.setBounds(654, 742, 34, 32);
-    presetDup.setBounds(690, 742, 34, 32);
-    presetDel.setBounds(726, 742, 30, 32);
+    presetPrev.setBounds(292, 742, 30, 32);
+    presetName.setBounds(326, 742, 200, 32);
+    presetNext.setBounds(530, 742, 30, 32);
+    presetSave.setBounds(566, 742, 38, 32);
+    presetDup.setBounds(606, 742, 38, 32);
+    presetDel.setBounds(646, 742, 32, 32);
+    undoBtn.setBounds(684, 742, 36, 32);
+    redoBtn.setBounds(722, 742, 36, 32);
     presetPrev.setTooltip("Preset anterior");
     presetNext.setTooltip("Proximo preset");
-    presetName.setTooltip("Navegar por familia e categoria, favoritos, importar/exportar");
+    presetName.setTooltip("Familias, categorias, favoritos, busca por nome, importar/exportar");
     presetSave.setTooltip("Salvar (preset do usuario)");
     presetDup.setTooltip("Salvar como copia (Save As / Duplicate)");
     presetDel.setTooltip("Apagar o preset do usuario atual");
-    presetPrev.onClick = [this] { proc.stepPreset(-1); };
-    presetNext.onClick = [this] { proc.stepPreset(1); };
+    undoBtn.setTooltip("Desfazer a ultima edicao");
+    redoBtn.setTooltip("Refazer");
+    presetPrev.onClick = [this] { proc.noteUserInteraction(); proc.stepPreset(-1); };
+    presetNext.onClick = [this] { proc.noteUserInteraction(); proc.stepPreset(1); };
     presetName.onClick = [this] { showPresetMenu(); };
     presetSave.onClick = [this] {
         if (proc.currentUserPresetPath().isNotEmpty()) {
@@ -1275,16 +1283,18 @@ AtmosEditor::AtmosEditor(AtmosProcessor& p) : AudioProcessorEditor(&p), proc(p) 
                                                if (r == 1) { proc.deleteUserPreset(f); proc.loadFactoryPreset(0); }
                                            }));
     };
-    for (auto* b : {&presetPrev, &presetName, &presetNext, &presetSave, &presetDup, &presetDel}) root.addAndMakeVisible(b);
+    undoBtn.onClick = [this] { proc.undo(); };
+    redoBtn.onClick = [this] { proc.redo(); };
+    for (auto* b : {&presetPrev, &presetName, &presetNext, &presetSave, &presetDup, &presetDel, &undoBtn, &redoBtn}) root.addAndMakeVisible(b);
     vPoly.setBounds(788, 742, 56, 32);
     vMono.setBounds(848, 742, 56, 32);
     vLegato.setBounds(908, 742, 68, 32);
     vPoly.setTooltip("POLY: varias notas");
     vMono.setTooltip("MONO: uma nota por vez (redispara o envelope)");
     vLegato.setTooltip("LEGATO: transicao suave entre notas sobrepostas");
-    vPoly.onClick = [this] { proc.setParamPlain(P::vMode, 0.0f); };
-    vMono.onClick = [this] { proc.setParamPlain(P::vMode, 1.0f); };
-    vLegato.onClick = [this] { proc.setParamPlain(P::vMode, 2.0f); };
+    vPoly.onClick = [this] { proc.noteUserInteraction(); proc.setParamPlain(P::vMode, 0.0f); };
+    vMono.onClick = [this] { proc.noteUserInteraction(); proc.setParamPlain(P::vMode, 1.0f); };
+    vLegato.onClick = [this] { proc.noteUserInteraction(); proc.setParamPlain(P::vMode, 2.0f); };
     holdBtn = std::make_unique<Toggle>(proc, P::vHold, "HOLD", "DRONE HOLD: a atmosfera continua depois de soltar as teclas. Novo acorde substitui o anterior.");
     holdBtn->setBounds(980, 742, 52, 32);
     stopBtn.setBounds(1036, 742, 48, 32);
@@ -1320,83 +1330,341 @@ AtmosEditor::AtmosEditor(AtmosProcessor& p) : AudioProcessorEditor(&p), proc(p) 
 
 AtmosEditor::~AtmosEditor() {
     stopTimer();
+    while (!owned.empty()) owned.pop_back();   // ordem inversa: as ligacoes (attachments) somem antes dos controles
     setLookAndFeel(nullptr);
 }
 
 void AtmosEditor::buildLayerPage() {
     auto& pg = pages[size_t(pageLayer)];
-    auto own = [this](auto* c) -> decltype(c) { owned.emplace_back(c); return c; };
     const int b = layerBase(layerSel);
     auto lknob = [&](int p, const char* name, const char* tip, juce::Rectangle<int> r) {
-        auto* k = own(new Knob(proc, b + p, name, tip));
-        k->setBounds(r);
-        pg.addAndMakeVisible(k);
+        auto* k = knob(pg, b + p, name, tip, r);
         layerKnobs.push_back(k);
         return k;
     };
     auto ltog = [&](int p, const char* txt, const char* tip, juce::Rectangle<int> r) {
-        auto* t = own(new Toggle(proc, b + p, txt, tip));
-        t->setBounds(r);
-        pg.addAndMakeVisible(t);
+        auto* t = toggle(pg, b + p, txt, tip, r);
         layerToggles.push_back(t);
         return t;
     };
     auto lchoice = [&](int p, const char* tip, juce::Rectangle<int> r) {
-        auto* c = own(new Choice(proc, b + p, tip));
-        c->setBounds(r);
-        pg.addAndMakeVisible(c);
+        auto* c = choice(pg, b + p, tip, r);
         layerChoices.push_back(c);
         return c;
     };
-    // linha 1: motor
-    synthOnly.push_back(lchoice(L::wave, "Forma de onda", {8, 6, 128, 24}));
-    noiseOnly.push_back(lchoice(L::nType, "Tipo de ruido (basicos e processados)", {8, 6, 128, 24}));
-    synthOnly.push_back(ltog(L::randPhase, "RAND PHASE", "Fase aleatoria a cada nota", {8, 34, 128, 22}));
-    ltog(L::solo, "SOLO", "Ouve so esta camada", {8, 60, 62, 22});
-    ltog(L::mute, "MUTE", "Cala esta camada", {74, 60, 62, 22});
-    const int kw = 60, kh = 96, x0 = 142;
-    const char* sn[9] = {"OCTAVE", "SEMI", "FINE", "HARMONIC", "UNISON", "DETUNE", "WIDTH", "DRIFT", "PHASE"};
-    const int sp[9] = {L::oct, L::semi, L::fine, L::harmonic, L::unison, L::detune, L::width, L::drift, L::phase};
-    const char* st[9] = {"Oitava", "Semitom", "Afinacao fina (cents)",
-                         "Harmonic Amount: brilho (Saw/Square), largura do pulso, abertura do Super Saw, quadro da tabela (Harmonic/Spectral), "
-                         "ressonancia (Noise Wave)",
-                         "Vozes de unison (o modo de qualidade limita)", "Desafinacao entre as vozes de unison", "Abertura estereo do unison",
-                         "Analog Drift: microvariacoes lentas de afinacao", "Fase inicial"};
-    for (int i = 0; i < 9; ++i) synthOnly.push_back(lknob(sp[i], sn[i], st[i], {x0 + i * kw, 2, kw - 2, kh}));
-    const char* nn[7] = {"COLOR", "DENSITY", "MOVE", "RESO", "RANDOM", "TEXTURE", "SPREAD"};
-    const int np[7] = {L::nColor, L::nDensity, L::nMove, L::nReso, L::nRandom, L::nTexture, L::width};
-    const char* nt[7] = {"Cor: escuro (-) ou claro (+)", "Densidade de rajadas, estalos e camadas internas", "Velocidade/profundidade da modulacao interna",
-                         "Ressonancia dos filtros e ressonadores internos", "Quanto a modulacao interna e aleatoria", "Caracteristica secundaria do tipo",
-                         "Descorrelacao estereo (0 = mono)"};
-    for (int i = 0; i < 7; ++i) noiseOnly.push_back(lknob(np[i], nn[i], nt[i], {x0 + i * kw, 2, kw - 2, kh}));
+    enum { eSynth = 0, eNoise, eWave, eGran, eSmp };
+    auto only = [&](int eng, juce::Component* c) { engineOnly[size_t(eng)].push_back(c); return c; };
+    // coluna da esquerda (linha 1)
+    only(eSynth, lchoice(L::wave, "Forma de onda", {8, 4, 128, 22}));
+    only(eSynth, ltog(L::randPhase, "RAND PHASE", "Fase aleatoria a cada nota", {8, 30, 128, 20}));
+    only(eNoise, lchoice(L::nType, "Tipo de ruido (basicos e processados)", {8, 4, 128, 22}));
+    only(eWave, lchoice(L::wtTable, "Banco de tabelas (ou a sua: User Wavetable)", {8, 4, 128, 22}));
+    only(eWave, button(pg, "IMPORT WAV", "Importa um WAV como tabela de ondas (quadros de 2048 amostras, ate 64)", {8, 30, 128, 20}, [this] { chooseFile(true); }));
+    only(eGran, lchoice(L::smpSrc, "Fonte dos graos: 8 sons proprios ou a sua amostra", {8, 4, 128, 22}));
+    only(eGran, button(pg, "LOAD", "Carrega um WAV/AIFF (ou arraste o arquivo para o plugin)", {8, 30, 62, 20}, [this] { chooseFile(false); }));
+    only(eGran, ltog(L::grFreeze, "FREEZE", "Congela a posicao (os graos repetem o mesmo trecho)", {74, 30, 62, 20}));
+    only(eGran, lchoice(L::grEnv, "Envelope de cada grao", {8, 54, 128, 20}));
+    only(eSmp, lchoice(L::smpSrc, "Fonte: 8 sons proprios ou a sua amostra", {8, 4, 128, 22}));
+    only(eSmp, button(pg, "LOAD", "Carrega um WAV/AIFF (ou arraste o arquivo para o plugin)", {8, 30, 62, 20}, [this] { chooseFile(false); }));
+    only(eSmp, ltog(L::smpTrack, "TRACK", "PITCH TRACKING: a altura segue a nota (ROOT = nota original)", {74, 30, 62, 20}));
+    only(eSmp, ltog(L::smpLoop, "LOOP", "Repete entre START e END (com crossfade)", {8, 54, 62, 20}));
+    only(eSmp, ltog(L::smpRev, "REVERSE", "Toca ao contrario", {74, 54, 62, 20}));
+    ltog(L::solo, "SOLO", "Ouve so esta camada", {8, 78, 62, 20});
+    ltog(L::mute, "MUTE", "Cala esta camada", {74, 78, 62, 20});
+    // knobs da linha 1
+    struct K { int p; const char* n; const char* t; };
+    auto row = [&](int eng, std::initializer_list<K> ks) {
+        const int count = int(ks.size());
+        const int kw = count > 9 ? 54 : 60;
+        int i = 0;
+        for (const auto& k : ks) only(eng, lknob(k.p, k.n, k.t, {142 + i++ * kw, 0, kw - 2, 96}));
+        (void) count;
+    };
+    row(eSynth, {{L::oct, "OCTAVE", "Oitava"}, {L::semi, "SEMI", "Semitom"}, {L::fine, "FINE", "Afinacao fina (cents)"},
+                 {L::harmonic, "HARMONIC", "Harmonic Amount: brilho (Saw/Square), largura do pulso, abertura do Super Saw, quadro da tabela (Harmonic/Spectral), ressonancia (Noise Wave)"},
+                 {L::unison, "UNISON", "Vozes de unison (a qualidade limita)"}, {L::detune, "DETUNE", "Desafinacao entre as vozes"},
+                 {L::width, "WIDTH", "Abertura estereo do unison"}, {L::drift, "DRIFT", "Analog Drift"}, {L::phase, "PHASE", "Fase inicial"}});
+    row(eNoise, {{L::nColor, "COLOR", "Escuro (-) ou claro (+)"}, {L::nDensity, "DENSITY", "Rajadas, estalos e camadas internas"},
+                 {L::nMove, "MOVE", "Velocidade da modulacao interna"}, {L::nReso, "RESO", "Ressonancia interna"}, {L::nRandom, "RANDOM", "Aleatoriedade"},
+                 {L::nTexture, "TEXTURE", "Caracteristica secundaria do tipo"}, {L::width, "SPREAD", "Descorrelacao estereo"}});
+    row(eWave, {{L::oct, "OCTAVE", "Oitava"}, {L::semi, "SEMI", "Semitom"}, {L::fine, "FINE", "Afinacao fina"}, {L::wtPos, "POSITION", "Posicao na tabela (morph entre quadros)"},
+                {L::wtDrift, "WT DRIFT", "Deriva lenta da posicao"}, {L::wtStereo, "STEREO", "Stereo Morphing: posicoes diferentes em L e R"},
+                {L::harmonic, "HARMONIC", "Harmonic Control: limita os harmonicos"}, {L::unison, "UNISON", "Vozes de unison"}, {L::detune, "DETUNE", "Desafinacao"},
+                {L::width, "WIDTH", "Abertura estereo"}});
+    row(eGran, {{L::grSize, "SIZE", "Tamanho do grao (5 a 2000 ms)"}, {L::grDensity, "DENSITY", "Graos por segundo"}, {L::grPos, "POSITION", "Posicao inicial na fonte"},
+                {L::grScan, "SCAN", "Velocidade da cabeca de leitura (1 = tempo real, 0 = parada, negativo = para tras)"}, {L::grPitch, "PITCH", "Transposicao dos graos"},
+                {L::grSpread, "SPREAD", "Estereo aleatorio"}, {L::grPosRand, "POS RAND", "Posicao aleatoria"}, {L::grPitchRand, "PITCH RND", "Altura aleatoria (ate 1 oitava)"},
+                {L::grReverse, "REVERSE", "Probabilidade de grao reverso"}, {L::smpRoot, "ROOT", "Nota original da fonte (as proprias estao em C4 = 60)"}});
+    row(eSmp, {{L::oct, "OCTAVE", "Oitava"}, {L::semi, "SEMI", "Semitom"}, {L::fine, "FINE", "Afinacao fina"}, {L::smpRoot, "ROOT", "Nota original da amostra"},
+               {L::smpStart, "START", "Inicio"}, {L::smpEnd, "END", "Fim"}, {L::smpXfade, "XFADE", "Crossfade do loop"}});
+    layerFileLabel = label(pg, "", {142, 96, 540, 12}, 10.0f);
+    layerFileLabel->setColour(juce::Label::textColourId, kDim);
     // linha 2: filtro e camada
-    lchoice(L::fType, "Filtro da camada", {8, 108, 128, 24});
+    lchoice(L::fType, "Filtro da camada", {8, 108, 128, 22});
     layerFilterGraph = std::make_unique<FilterGraph>(proc, b + L::fType, b + L::cutoff, b + L::reso);
-    layerFilterGraph->setBounds(8, 136, 128, 50);
+    layerFilterGraph->setBounds(8, 134, 128, 48);
     pg.addAndMakeVisible(*layerFilterGraph);
-    const char* fn[9] = {"CUTOFF", "RESO", "DRIVE", "KEY", "ENV 2", "VEL", "PAN", "FX SEND", "ENV TIME"};
-    const int fp[9] = {L::cutoff, L::reso, L::fDrive, L::keyTrack, L::fEnv, L::fVel, L::pan, L::send, L::envScale};
-    const char* ft[9] = {"Corte (20 Hz a 20 kHz)", "Ressonancia", "Saturacao antes do filtro", "Key tracking do corte", "Quanto o ENV 2 abre/fecha o filtro",
-                         "Quanto a velocidade abre o filtro", "Posicao estereo da camada", "Quanto vai para o DELAY e o REVERB",
-                         "Envelope independente: multiplica os tempos do ENV 1 nesta camada"};
-    for (int i = 0; i < 9; ++i) lknob(fp[i], fn[i], ft[i], {x0 + i * kw, 108, kw - 2, kh});
-    // ranges (teclado e velocidade)
+    const K fk[9] = {{L::cutoff, "CUTOFF", "Corte (20 Hz a 20 kHz)"}, {L::reso, "RESO", "Ressonancia"}, {L::fDrive, "DRIVE", "Saturacao antes do filtro"},
+                     {L::keyTrack, "KEY", "Key tracking do corte"}, {L::fEnv, "ENV 2", "Quanto o ENV 2 abre/fecha o filtro"}, {L::fVel, "VEL", "Quanto a velocidade abre o filtro"},
+                     {L::pan, "PAN", "Posicao estereo da camada"}, {L::send, "FX SEND", "Quanto vai para o DELAY e o REVERB"},
+                     {L::envScale, "ENV TIME", "Envelope independente: multiplica os tempos do ENV 1 nesta camada"}};
+    for (int i = 0; i < 9; ++i) lknob(fk[i].p, fk[i].n, fk[i].t, {142 + i * 60, 110, 58, 96});
     auto range = [&](int p, const char* txt, juce::Rectangle<int> r) {
         auto* s = own(new juce::Slider(juce::Slider::LinearBar, juce::Slider::TextBoxLeft));
-        s->setColour(juce::Slider::textBoxTextColourId, kText);
         s->setTextValueSuffix(juce::String(" ") + txt);
-        s->getProperties().set("small", true);
         s->setTooltip(juce::String(txt) + ": a camada so toca dentro do KEY RANGE e do VELOCITY RANGE");
         s->setBounds(r);
         s->getProperties().set("layerParam", p);
+        s->getProperties().set("small", true);
         pg.addAndMakeVisible(s);
         return s;
     };
-    range(L::keyLo, "key lo", {8, 192, 62, 20});
-    range(L::keyHi, "key hi", {74, 192, 62, 20});
-    range(L::velLo, "vel lo", {8, 214, 62, 18});
-    range(L::velHi, "vel hi", {74, 214, 62, 18});
-    selectLayer(layerSel);
+    range(L::keyLo, "key lo", {8, 186, 62, 18});
+    range(L::keyHi, "key hi", {74, 186, 62, 18});
+    range(L::velLo, "vel lo", {8, 208, 62, 18});
+    range(L::velHi, "vel hi", {74, 208, 62, 18});
+}
+
+void AtmosEditor::buildPages() {
+    // ---------------- MOD: LFO 1, LFO 2 e LFO da camada
+    {
+        auto& pg = pages[size_t(pageMod)];
+        for (int k = 0; k < 2; ++k) {
+            const int b = k == 0 ? P::l1Shape : P::l2Shape;
+            const int y = 2 + k * 78;
+            label(pg, k == 0 ? "LFO 1" : "LFO 2", {8, y, 60, 18}, 12.0f);
+            choice(pg, b, "Forma de onda", {8, y + 20, 112, 22});
+            toggle(pg, b + 1, "SYNC", "Sincroniza com o BPM", {124, y + 20, 48, 22});
+            choice(pg, b + 3, "Divisao (com SYNC)", {8, y + 46, 70, 22});
+            toggle(pg, b + 9, "RETRIG", "Recomeca quando uma nota comeca (sem outra segurada)", {82, y + 46, 56, 22});
+            toggle(pg, b + 10, "BIP", "Bipolar (-1..+1) ou unipolar (0..1)", {142, y + 46, 30, 22});
+            toggle(pg, k == 0 ? P::l1Voice : P::l2Voice, "PER VOICE", "Uma fase por nota (cada voz com seu LFO)", {72, y, 100, 18});
+            const char* names[6] = {"RATE", "DEPTH", "PHASE", "FADE IN", "DELAY", "SMOOTH"};
+            const int offs[6] = {2, 4, 5, 6, 7, 8};
+            for (int j = 0; j < 6; ++j) {
+                auto* kk = knob(pg, b + offs[j], names[j], juce::String("LFO ") + juce::String(k + 1) + ": " + names[j], {180 + j * 84, y, 80, 76});
+                if (j == 0) lfoRateKnob[k] = kk;
+            }
+        }
+        label(pg, "LFO DA CAMADA", {8, 158, 160, 18}, 12.0f);
+        auto* c1 = choice(pg, layerBase(0) + L::lfShape, "Forma do LFO da camada", {8, 178, 112, 22});
+        auto* c2 = choice(pg, layerBase(0) + L::lfDest, "Destino do LFO da camada", {8, 204, 164, 22});
+        layerChoices.push_back(c1);
+        layerChoices.push_back(c2);
+        layerKnobs.push_back(knob(pg, layerBase(0) + L::lfRate, "RATE", "Velocidade do LFO da camada (comeca a cada nota)", {180, 158, 80, 76}));
+        layerKnobs.push_back(knob(pg, layerBase(0) + L::lfDepth, "DEPTH", "Profundidade do LFO da camada", {264, 158, 80, 76}));
+    }
+    // ---------------- MOTION: INFINITE MOTION + filtro global
+    {
+        auto& pg = pages[size_t(pageMotion)];
+        label(pg, "INFINITE MOTION", {8, 2, 200, 18}, 12.0f);
+        knob(pg, P::moAmount, "AMOUNT", "Quanto o som se move sozinho (afinacao, filtro, pan, harmonicos, nivel)", {8, 24, 70, 96});
+        knob(pg, P::moSpeed, "SPEED", "Velocidade do movimento", {80, 24, 70, 96});
+        knob(pg, P::moComplex, "COMPLEX", "Complexidade (camadas de movimento)", {152, 24, 70, 96});
+        toggle(pg, P::moSync, "SYNC", "Movimento preso ao BPM (compassos)", {228, 28, 52, 22});
+        choice(pg, P::moBars, "Velocidade em compassos (com SYNC)", {228, 54, 100, 22});
+        {
+            auto* seedBar = own(new juce::Slider(juce::Slider::LinearBar, juce::Slider::TextBoxLeft));
+            seedBar->setTooltip("RANDOM SEED: o mesmo numero repete o mesmo movimento (salvo no preset)");
+            struct AttHolder final : juce::Component { std::unique_ptr<SliderAtt> a; };
+            auto* h = own(new AttHolder());
+            h->a = std::make_unique<SliderAtt>(proc.apvts, "mo_seed", *seedBar);
+            seedBar->setTextValueSuffix("  seed");
+            seedBar->setBounds(228, 82, 100, 22);
+            pg.addAndMakeVisible(seedBar);
+        }
+        motionTrace.setBounds(8, 126, 320, 100);
+        motionTrace.setTooltip("Movimento de cada camada ligada");
+        pg.addAndMakeVisible(motionTrace);
+        label(pg, "GLOBAL FILTER", {360, 2, 200, 18}, 12.0f);
+        choice(pg, P::gfType, "Filtro global (depois da soma das camadas)", {360, 26, 150, 22});
+        knob(pg, P::gfCutoff, "CUTOFF", "Corte do filtro global", {520, 20, 76, 100});
+        knob(pg, P::gfReso, "RESO", "Ressonancia do filtro global", {600, 20, 76, 100});
+        globalGraph = std::make_unique<FilterGraph>(proc, P::gfType, P::gfCutoff, P::gfReso);
+        globalGraph->setBounds(360, 126, 316, 100);
+        globalGraph->setTooltip("Resposta real do filtro (impulso medido)");
+        pg.addAndMakeVisible(*globalGraph);
+    }
+    // ---------------- ADV: PARTICLE e SPECTRAL avancados
+    {
+        auto& pg = pages[size_t(pageAdv)];
+        label(pg, "PARTICLE", {8, 2, 120, 18}, 12.0f);
+        toggle(pg, P::ptFreeze, "FREEZE", "Congela a nuvem (para de gravar o som)", {8, 26, 80, 22});
+        const int pk[6] = {P::ptDensity, P::ptPitch, P::ptPitchRand, P::ptPosRand, P::ptReverse, P::ptFeedback};
+        const char* pn[6] = {"DENSITY", "PITCH", "PITCH RND", "POS RAND", "REVERSE", "FEEDBACK"};
+        const char* pt[6] = {"Quantidade de graos", "Transposicao das particulas", "Altura aleatoria", "Distancia aleatoria no tempo", "Probabilidade de reverso",
+                             "Realimentacao controlada (cria nuvens; limitada a 70%)"};
+        for (int i = 0; i < 6; ++i) knob(pg, pk[i], pn[i], pt[i], {100 + i * 72, 2, 70, 108});
+        label(pg, "SPECTRAL", {8, 120, 120, 18}, 12.0f);
+        toggle(pg, P::spFreeze, "FREEZE", "Congela o espectro", {8, 144, 80, 22});
+        const int sk[7] = {P::spEmph, P::spBlur, P::spSmear, P::spShift, P::spDensity, P::spFormant, P::spIsolate};
+        const char* sn[7] = {"EMPHASIS", "BLUR", "SMEAR", "SHIFT", "DENSITY", "FORMANT", "ISOLATE"};
+        const char* st[7] = {"Harmonic Emphasis: realca os picos", "Spectral Blur: borrao no tempo", "Frequency Smear: espalha em frequencia",
+                             "Spectral Shift: desloca o espectro (semitons)", "Spectral Density: < 50% tira bins fracos, > 50% adiciona ruido",
+                             "Formant Morph: desloca o envelope espectral", "Harmonic Isolation: + so harmonicos, - so ruido"};
+        for (int i = 0; i < 7; ++i) knob(pg, sk[i], sn[i], st[i], {100 + i * 72, 120, 70, 108});
+    }
+    // ---------------- FX
+    {
+        auto& pg = pages[size_t(pageFx)];
+        struct Cell { int on, type; const char* name; std::vector<std::pair<int, const char*>> knobs; };
+        const Cell cells[4] = {
+            {P::drOn, P::drType, "DRIVE", {{P::drAmount, "DRIVE"}, {P::drTone, "TONE"}, {P::drMix, "MIX"}}},
+            {P::chOn, -1, "CHORUS", {{P::chRate, "RATE"}, {P::chDepth, "DEPTH"}, {P::chFb, "FEEDBACK"}, {P::chStereo, "STEREO"}, {P::chMix, "MIX"}}},
+            {P::dlOn, P::dlType, "DELAY", {{P::dlTime, "TIME"}, {P::dlFb, "FEEDBACK"}, {P::dlLowCut, "LO CUT"}, {P::dlHighCut, "HI CUT"}, {P::dlMod, "MOD"}, {P::dlMix, "MIX"}}},
+            {P::rvOn, P::rvType, "REVERB", {{P::rvSize, "SIZE"}, {P::rvDecay, "DECAY"}, {P::rvPreDelay, "PRE"}, {P::rvDamp, "DAMP"}, {P::rvDiff, "DIFF"},
+                                            {P::rvLowCut, "LO CUT"}, {P::rvHighCut, "HI CUT"}, {P::rvMix, "MIX"}}},
+        };
+        for (int i = 0; i < 4; ++i) {
+            const int cx = (i % 2) * 344, cy = (i / 2) * 118;
+            toggle(pg, cells[i].on, cells[i].name, juce::String("Liga/desliga o ") + cells[i].name, {cx + 6, cy + 2, 84, 22});
+            if (cells[i].type >= 0) choice(pg, cells[i].type, "Tipo", {cx + 96, cy + 2, 128, 22});
+            if (cells[i].on == P::dlOn) toggle(pg, P::dlSync, "SYNC", "Tempo sincronizado com o BPM", {cx + 230, cy + 2, 50, 22});
+            if (cells[i].on == P::dlOn) choice(pg, P::dlDiv, "Divisao (com SYNC)", {cx + 284, cy + 2, 56, 22});
+            const auto& ks = cells[i].knobs;
+            const int kw = std::min(68, 340 / int(ks.size()));
+            for (size_t j = 0; j < ks.size(); ++j) {
+                auto* k = knob(pg, ks[j].first, ks[j].second, juce::String(cells[i].name) + ": " + ks[j].second, {cx + 4 + int(j) * kw, cy + 28, kw, 88});
+                if (ks[j].first == P::dlTime) delayTimeKnob = k;
+            }
+        }
+    }
+    // ---------------- TENSION
+    {
+        auto& pg = pages[size_t(pageTension)];
+        label(pg, "TENSION ENGINE", {8, 2, 200, 18}, 12.0f);
+        toggle(pg, P::tnOn, "ON", "Liga a TENSION (cresce ao longo do RISE e se resolve)", {8, 24, 50, 22});
+        choice(pg, P::tnMode, "Modo da tensao", {62, 24, 190, 22});
+        label(pg, "RISE", {8, 52, 60, 18}, 10.5f);
+        choice(pg, P::tnRise, "Duracao do crescimento (sincroniza com a DAW tocando; parada, cresce enquanto a nota soa)", {62, 50, 100, 22});
+        const int tk[6] = {P::tnAmount, P::tnIntensity, P::tnDissonance, P::tnDrift, P::tnResolution, P::tnMovement};
+        const char* tn[6] = {"TENSION", "INTENSITY", "DISSONANCE", "DRIFT", "RESOLUTION", "MOVEMENT"};
+        const char* tt[6] = {"Quantidade de tensao", "Brilho, harmonicos e ruido de subida", "Intervalo dissonante controlado", "Microdesafinacao e deriva harmonica",
+                             "Quanto do fim do ciclo e usado para resolver", "Modulacao de amplitude que acelera com a tensao"};
+        for (int i = 0; i < 6; ++i) knob(pg, tk[i], tn[i], tt[i], {262 + i * 70, 2, 68, 108});
+        auto* bar = own(new LiveBar([this] { return proc.vis().tension.load(); }, "TENSAO AGORA"));
+        bar->setBounds(8, 130, 672, 30);
+        pg.addAndMakeVisible(bar);
+    }
+    // ---------------- TONAL
+    {
+        auto& pg = pages[size_t(pageTonal)];
+        label(pg, "TONALITY ENGINE", {8, 2, 200, 18}, 12.0f);
+        toggle(pg, P::toOn, "ON", "Liga a TONALITY (desligada, as notas nao mudam)", {8, 24, 50, 22});
+        label(pg, "ROOT", {8, 52, 60, 18}, 10.5f);
+        choice(pg, P::toRoot, "Tonica", {62, 50, 70, 22});
+        label(pg, "SCALE", {8, 78, 60, 18}, 10.5f);
+        choice(pg, P::toScale, "Escala (notas fora vao para a mais proxima)", {62, 76, 150, 22});
+        label(pg, "INTERVALS", {8, 104, 80, 18}, 10.5f);
+        choice(pg, P::toIntervals, "Harmonic Intervals: camadas extras dentro da escala", {90, 102, 122, 22});
+        toggle(pg, P::toAtonal, "ATONAL", "Altura fixa na tonica (texturas e drones sem nota definida)", {8, 132, 80, 22});
+        knob(pg, P::toOctaves, "OCTAVES", "Camadas de oitava (+12, -12)", {262, 2, 76, 108});
+        knob(pg, P::toDetune, "DETUNE", "Desafinacao das camadas de intervalo", {340, 2, 76, 108});
+        knob(pg, P::toKeyTrack, "KEY TRACK", "Quanto a altura segue o teclado (0 = todas as notas na tonica)", {418, 2, 76, 108});
+    }
+    // ---------------- MIX
+    {
+        auto& pg = pages[size_t(pageMix)];
+        label(pg, "MIX FIT", {8, 2, 120, 18}, 12.0f);
+        toggle(pg, P::mfOn, "ON", "Liga o MIX FIT (posiciona a atmosfera na mixagem)", {8, 24, 50, 22});
+        const int mk[5] = {P::mfBackground, P::mfLowClean, P::mfPresence, P::mfDistance, P::mfAir};
+        const char* mn[5] = {"BACKGROUND", "LOW CLEAN", "PRESENCE", "DISTANCE", "AIR"};
+        const char* mt[5] = {"Recua a atmosfera atras dos elementos principais", "Tira graves desnecessarios (24 dB/oit.)", "Medios e medios-agudos (2,5 kHz)",
+                             "Distancia: filtra e abaixa", "Frequencias superiores (10 kHz)"};
+        for (int i = 0; i < 5; ++i) knob(pg, mk[i], mn[i], mt[i], {100 + i * 76, 2, 74, 104});
+        label(pg, "DUCKING", {8, 118, 120, 18}, 12.0f);
+        choice(pg, P::mfDuckMode, "Gatilho: BPM (cada divisao), MIDI (notas no canal 16) ou Sidechain (entrada auxiliar)", {8, 140, 150, 22});
+        choice(pg, P::mfDuckRate, "Divisao (modo BPM)", {8, 166, 74, 22});
+        choice(pg, P::mfDuckBand, "Full: tudo; Lows: so abaixo de 200 Hz; Low-Mids: abaixo de 800 Hz", {86, 166, 72, 22});
+        knob(pg, P::mfDuck, "DUCKING", "Quanto a atmosfera abaixa", {176, 120, 74, 104});
+        knob(pg, P::mfAttack, "ATTACK", "Rapidez da descida", {252, 120, 74, 104});
+        knob(pg, P::mfRelease, "RELEASE", "Tempo de volta", {328, 120, 74, 104});
+        auto* bar = own(new LiveBar([this] { return proc.vis().duck.load(); }, "REDUCAO AGORA"));
+        bar->setBounds(420, 150, 260, 30);
+        pg.addAndMakeVisible(bar);
+    }
+    // ---------------- GEN
+    {
+        auto& pg = pages[size_t(pageGen)];
+        label(pg, "ATMOS GENERATOR", {8, 2, 220, 18}, 12.0f);
+        genCategory.addItemList(juce::StringArray::fromTokens(kGenCategories, "|", ""), 1);
+        genCategory.setSelectedId(proc.gen.category + 1, juce::dontSendNotification);
+        genCategory.onChange = [this] { proc.gen.category = genCategory.getSelectedId() - 1; };
+        genCategory.setTooltip("Categoria da atmosfera");
+        genCategory.setBounds(8, 24, 170, 24);
+        pg.addAndMakeVisible(genCategory);
+        auto bar = [&](juce::Slider& s, double mn, double mx, double v, const char* suffix, const char* tip, juce::Rectangle<int> r, std::function<void(double)> fn) {
+            s.setSliderStyle(juce::Slider::LinearBar);
+            s.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 0, 0);
+            s.setRange(mn, mx, mx > 100 ? 1.0 : 0.01);
+            s.setValue(v, juce::dontSendNotification);
+            s.setTextValueSuffix(suffix);
+            s.setTooltip(tip);
+            s.onValueChange = [&s, fn] { fn(s.getValue()); };
+            s.setBounds(r);
+            pg.addAndMakeVisible(s);
+        };
+        bar(genSeed, 1, 99999, proc.gen.seed, "  seed", "Semente: a mesma semente gera a mesma atmosfera", {8, 54, 120, 22}, [this](double v) { proc.gen.seed = int(v); });
+        button(pg, "?", "Semente aleatoria", {132, 54, 46, 22}, [this] { genSeed.setValue(juce::Random::getSystemRandom().nextInt({1, 99999})); });
+        bar(genVariation, 0, 1, proc.gen.variation, "  variation", "0 = muda pouco a partir do som atual, 1 = atmosfera totalmente nova", {8, 82, 170, 22},
+            [this](double v) { proc.gen.variation = float(v); });
+        bar(genComplexity, 0, 1, proc.gen.complexity, "  complexity", "Camadas, modulacoes e motores avancados", {8, 110, 170, 22}, [this](double v) { proc.gen.complexity = float(v); });
+        bar(genIntensity, 0, 1, proc.gen.intensity, "  intensity", "Brilho, densidade, drive e tensao", {8, 138, 170, 22}, [this](double v) { proc.gen.intensity = float(v); });
+        struct T { const char* txt; bool* flag; const char* tip; };
+        const T ts[9] = {{"TONALITY", &proc.gen.tonality, "Respeita o tom e a escala da TONALITY"},
+                         {"KEEP LAYERS", &proc.gen.preserveLayers, "Preserve Layers: nao muda as camadas"},
+                         {"KEEP FX", &proc.gen.preserveEffects, "Preserve Effects: nao muda os efeitos"},
+                         {"KEEP PITCH", &proc.gen.preservePitch, "Preserve Pitch: nao muda afinacao nem tonalidade"},
+                         {"LOCK MACROS", &proc.gen.lockMacros, "Trava os 6 macros"},
+                         {"LOCK EVOLUTION", &proc.gen.lockEvolution, "Trava o EVOLUTION"},
+                         {"LOCK FILTERS", &proc.gen.lockFilters, "Trava os filtros"},
+                         {"LOCK ENVELOPES", &proc.gen.lockEnvelopes, "Trava os envelopes"},
+                         {"LOCK MOTION", &proc.gen.lockMotion, "Trava LFOs e INFINITE MOTION"}};
+        for (int i = 0; i < 9; ++i) {
+            auto* b = own(new juce::TextButton(ts[i].txt));
+            b->setClickingTogglesState(true);
+            b->setToggleState(*ts[i].flag, juce::dontSendNotification);
+            bool* f = ts[i].flag;
+            b->onClick = [b, f] { *f = b->getToggleState(); };
+            b->setTooltip(ts[i].tip);
+            b->setBounds(196 + (i % 3) * 124, 24 + (i / 3) * 28, 120, 24);
+            pg.addAndMakeVisible(b);
+            genToggles.push_back({b, f});
+        }
+        genButton = button(pg, "GENERATE", "Gera uma atmosfera nova (o nivel e ajustado sozinho para -20 dBFS; UNDO volta)", {196, 116, 248, 44}, [this] {
+            proc.gen.category = genCategory.getSelectedId() - 1;
+            proc.startGenerate();
+        });
+        button(pg, "NEXT SEED", "Gera de novo com a proxima semente", {448, 116, 120, 44}, [this] {
+            genSeed.setValue(genSeed.getValue() + 1);
+            proc.startGenerate();
+        });
+        button(pg, "UNDO", "Volta ao som antes de gerar", {572, 116, 108, 44}, [this] { proc.undo(); });
+    }
+    // ---------------- VOICE
+    {
+        auto& pg = pages[size_t(pageVoice)];
+        knob(pg, P::vGlide, "GLIDE", "Portamento (MONO/LEGATO)", {8, 2, 72, 100});
+        knob(pg, P::vBend, "BEND", "Alcance do pitch bend", {82, 2, 72, 100});
+        knob(pg, P::vLimit, "VOICES", "Limite de vozes (a qualidade tambem limita: ECO 8, HIGH 12, ULTRA 16)", {156, 2, 72, 100});
+        knob(pg, P::msTune, "TUNE", "Afinacao geral", {230, 2, 72, 100});
+        knob(pg, P::stWidth, "WIDTH", "Largura estereo geral (0 = mono)", {304, 2, 72, 100});
+        knob(pg, P::stLowFreq, "LOW MONO", "Abaixo desta frequencia o som fica mono", {378, 2, 72, 100});
+        label(pg, "QUALITY", {470, 2, 200, 16}, 10.5f);
+        choice(pg, P::vQuality, "ECO: 8 vozes, unison 3, 16 graos, FFT 1024 / HIGH: 12, 5, 32, 2048 / ULTRA: 16, 7, 64, 4096", {470, 20, 210, 22});
+        toggle(pg, P::stLowMono, "LOW MONO", "Graves em mono (compatibilidade com sistemas mono e pistas)", {470, 46, 104, 22});
+        toggle(pg, P::msProtect, "PROTECT", "Protecao de saida (nada passa de -0.2 dBFS)", {578, 46, 102, 22});
+        auto* vq = own(new juce::ComboBox());
+        vq->addItem("Visual: OFF", 1);
+        vq->addItem("Visual: LOW", 2);
+        vq->addItem("Visual: HIGH", 3);
+        vq->setSelectedId(proc.visualQuality() + 1, juce::dontSendNotification);
+        vq->onChange = [this, vq] { proc.setVisualQuality(vq->getSelectedId() - 1); };
+        vq->setTooltip("Qualidade da animacao (OFF/LOW economizam CPU da interface)");
+        vq->setBounds(470, 72, 210, 22);
+        pg.addAndMakeVisible(vq);
+        button(pg, "CLEAR MIDI LEARN", "Apaga todos os CCs ligados (clique direito num knob = MIDI Learn)", {470, 98, 210, 22}, [this] { proc.clearAllMidiLearn(); });
+    }
 }
 
 void AtmosEditor::selectLayer(int layer) {
@@ -1407,18 +1675,16 @@ void AtmosEditor::selectLayer(int layer) {
     for (auto* t : layerToggles) t->attachTo(b + (t->paramIndex() - P::numGlobal) % L::count);
     for (auto* c : layerChoices) c->attachTo(b + (c->paramIndex() - P::numGlobal) % L::count);
     if (layerFilterGraph) layerFilterGraph->setParams(b + L::fType, b + L::cutoff, b + L::reso);
-    // sliders de range: reata
     struct RangeAtt final : juce::Component { std::unique_ptr<SliderAtt> a; };
     for (auto* c : pages[size_t(pageLayer)].getChildren())
         if (auto* s = dynamic_cast<juce::Slider*>(c))
             if (s->getProperties().contains("layerParam")) {
                 const int p = int(s->getProperties()["layerParam"]);
-                auto* holder = new RangeAtt();
-                holder->a = std::make_unique<SliderAtt>(proc.apvts, paramId(b + p).s, *s);
-                // o anexo antigo (se houver) e substituido
                 const juce::String key = "att" + juce::String(p);
                 for (auto it = owned.begin(); it != owned.end(); ++it)
                     if ((*it)->getProperties()["rangeKey"].toString() == key) { owned.erase(it); break; }
+                auto* holder = new RangeAtt();
+                holder->a = std::make_unique<SliderAtt>(proc.apvts, paramId(b + p).s, *s);
                 holder->getProperties().set("rangeKey", key);
                 owned.emplace_back(holder);
             }
@@ -1427,11 +1693,60 @@ void AtmosEditor::selectLayer(int layer) {
 }
 
 void AtmosEditor::updateLayerPageVisibility() {
-    const bool noise = proc.param(layerBase(layerSel) + L::engine)->getValue() > 0.5f;
-    for (auto* c : synthOnly) c->setVisible(!noise);
-    for (auto* c : noiseOnly) c->setVisible(noise);
-    engSynth.setToggleState(!noise, juce::dontSendNotification);
-    engNoise.setToggleState(noise, juce::dontSendNotification);
+    const int eng = juce::jlimit(0, 4, juce::roundToInt(proc.apvts.getRawParameterValue(paramId(layerBase(layerSel) + L::engine).s)->load()));
+    for (int e = 0; e < 5; ++e)
+        for (auto* c : engineOnly[size_t(e)]) c->setVisible(e == eng);
+    // um componente pode estar em mais de um motor (ex.: OCTAVE): fica visivel se o motor atual o usa
+    for (auto* c : engineOnly[size_t(eng)]) c->setVisible(true);
+    for (int i = 0; i < 5; ++i) engTabs[size_t(i)].setToggleState(i == eng, juce::dontSendNotification);
+    if (layerFileLabel) {
+        juce::String t;
+        const int src = juce::roundToInt(proc.apvts.getRawParameterValue(paramId(layerBase(layerSel) + L::smpSrc).s)->load());
+        if ((eng == 3 || eng == 4) && src == 0) {
+            const auto n = proc.layerSampleName(layerSel);
+            t = n.isNotEmpty() ? "amostra: " + n : "nenhuma amostra: clique em LOAD ou arraste um WAV/AIFF para o plugin";
+        }
+        if (eng == 2 && juce::roundToInt(proc.apvts.getRawParameterValue(paramId(layerBase(layerSel) + L::wtTable).s)->load()) == kNumBuiltinTables) {
+            const auto n = proc.layerWavetableName(layerSel);
+            t = n.isNotEmpty() ? "tabela: " + n : "nenhuma tabela: clique em IMPORT WAV";
+        }
+        if (layerFileLabel->getText() != t) layerFileLabel->setText(t, juce::dontSendNotification);
+    }
+}
+
+void AtmosEditor::chooseFile(bool wavetable) {
+    chooser = std::make_shared<juce::FileChooser>(wavetable ? "Importar tabela de ondas (WAV)" : "Carregar amostra (WAV / AIFF)", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, wavetable](const juce::FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (f == juce::File()) return;
+        juce::String err;
+        proc.noteUserInteraction();
+        const bool ok = wavetable ? proc.loadLayerWavetable(layerSel, f, err) : proc.loadLayerSample(layerSel, f, err);
+        if (!ok) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "EPINOX ATMOS", err);
+        updateLayerPageVisibility();
+    });
+}
+
+bool AtmosEditor::isInterestedInFileDrag(const juce::StringArray& files) {
+    for (const auto& f : files) if (f.endsWithIgnoreCase(".wav") || f.endsWithIgnoreCase(".aif") || f.endsWithIgnoreCase(".aiff") || f.endsWithIgnoreCase(".flac")) return true;
+    return false;
+}
+void AtmosEditor::filesDropped(const juce::StringArray& files, int, int) {
+    if (files.isEmpty()) return;
+    const juce::File f(files[0]);
+    juce::String err;
+    proc.noteUserInteraction();
+    const int engPi = layerBase(layerSel) + L::engine;
+    const int eng = juce::roundToInt(proc.apvts.getRawParameterValue(paramId(engPi).s)->load());
+    bool ok;
+    if (eng == 2) ok = proc.loadLayerWavetable(layerSel, f, err);
+    else {
+        ok = proc.loadLayerSample(layerSel, f, err);
+        if (ok && eng != 3 && eng != 4) proc.setParamPlain(engPi, 4.0f);   // vira SAMPLE
+    }
+    if (!ok) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "EPINOX ATMOS", err);
+    showPage(pageLayer);
+    updateLayerPageVisibility();
 }
 
 void AtmosEditor::updateEnvLfoAttachments() {
@@ -1458,15 +1773,49 @@ void AtmosEditor::updateEnvLfoAttachments() {
 
 void AtmosEditor::showPage(int p) {
     page = juce::jlimit(0, numPages - 1, p);
-    nebula.setVisible(page == pageNebula);
+    nebula.setVisible(page == pageNebula);   // nas outras paginas o display vira painel escuro (e a animacao para: menos CPU)
     for (int i = 1; i < numPages; ++i) pages[size_t(i)].setVisible(i == page);
     for (int i = 0; i < numPages; ++i) pageTabs[size_t(i)].setToggleState(i == page, juce::dontSendNotification);
     root.repaint();
 }
 
+juce::StringArray AtmosEditor::searchPresets(const juce::String& text) const {
+    juce::StringArray out;
+    const auto q = text.trim().toLowerCase();
+    if (q.isEmpty()) return out;
+    for (int i = 0; i < kNumFactoryPresets; ++i) {
+        const juce::String hay = juce::String(kFactoryPresets[i].name) + " " + kFactoryPresets[i].family + " " + kFactoryPresets[i].category;
+        if (hay.toLowerCase().contains(q)) out.add(kFactoryPresets[i].name);
+    }
+    for (const auto& f : proc.userPresetFiles()) if (f.getFileNameWithoutExtension().toLowerCase().contains(q)) out.add(f.getFileNameWithoutExtension());
+    return out;
+}
+
+void AtmosEditor::showSearch() {
+    auto* w = new juce::AlertWindow("EPINOX ATMOS", "Buscar preset (nome, familia ou categoria):", juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor("q", "");
+    w->addButton("Buscar", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("Cancelar", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    w->enterModalState(true, juce::ModalCallbackFunction::create([this, w](int r) {
+        if (r != 1) return;
+        const auto found = searchPresets(w->getTextEditorContents("q"));
+        juce::PopupMenu m;
+        if (found.isEmpty()) m.addItem(-1, "(nada encontrado)", false);
+        for (int i = 0; i < found.size(); ++i) m.addItem(1 + i, found[i]);
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(presetName), [this, found](int k) {
+            if (k < 1) return;
+            const auto name = found[k - 1];
+            proc.noteUserInteraction();
+            for (int i = 0; i < kNumFactoryPresets; ++i) if (name == kFactoryPresets[i].name) { proc.loadFactoryPreset(i); return; }
+            for (const auto& f : proc.userPresetFiles()) if (f.getFileNameWithoutExtension() == name) { proc.loadUserPreset(f); return; }
+        });
+    }), true);
+}
+
 void AtmosEditor::showPresetMenu() {
     juce::PopupMenu m;
-    // fabrica por familia (e categoria entre parenteses)
+    m.addItem(3000, "Buscar por nome...");
+    m.addSeparator();
     juce::StringArray families;
     for (int i = 0; i < kNumFactoryPresets; ++i) families.addIfNotAlreadyThere(kFactoryPresets[i].family);
     for (const auto& fam : families) {
@@ -1506,20 +1855,22 @@ void AtmosEditor::showPresetMenu() {
     m.addItem(2005, "Reset (Epinox Default)");
     m.addItem(2006, "Abrir a pasta de presets");
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(presetName), [this, users, cur](int r) {
-        if (r >= 1 && r <= kNumFactoryPresets) proc.loadFactoryPreset(r - 1);
+        proc.noteUserInteraction();
+        if (r == 3000) showSearch();
+        else if (r >= 1 && r <= kNumFactoryPresets) proc.loadFactoryPreset(r - 1);
         else if (r >= 1000 && r < 1000 + users.size()) proc.loadUserPreset(users[r - 1000]);
         else if (r == 2001) proc.toggleFavourite(cur);
         else if (r == 2002) savePresetAs(cur);
         else if (r == 2003 || r == 2004) {
-            auto chooser = std::make_shared<juce::FileChooser>(r == 2003 ? "Importar preset" : "Exportar preset", AtmosProcessor::userPresetDirectory(), "*.epxatmos");
+            chooser = std::make_shared<juce::FileChooser>(r == 2003 ? "Importar preset" : "Exportar preset", AtmosProcessor::userPresetDirectory(), "*.epxatmos");
             const int flags = r == 2003 ? juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                         : juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting;
-            chooser->launchAsync(flags, [this, chooser, r](const juce::FileChooser& fc) {
+            chooser->launchAsync(flags, [this, r](const juce::FileChooser& fc) {
                 const auto f = fc.getResult();
                 if (f == juce::File()) return;
                 if (r == 2003) {
                     if (!proc.loadUserPreset(f)) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "EPINOX ATMOS", "Arquivo invalido.");
-                    else {   // copia para a pasta do usuario
+                    else {
                         AtmosProcessor::userPresetDirectory().createDirectory();
                         f.copyFileTo(AtmosProcessor::userPresetDirectory().getChildFile(f.getFileName()));
                     }
@@ -1560,34 +1911,45 @@ juce::Array<juce::Component*> AtmosEditor::visibleControls() {
 }
 
 void AtmosEditor::timerCallback() {
-    nebula.tick();
-    static int n = 0;
-    ++n;
+    ++tick;
+    if (page == pageNebula) nebula.tick();
+    // historico de undo: acompanha as edicoes feitas na interface
+    const bool mouseDown = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
+    if (mouseDown && isMouseOverOrDragging(true)) proc.noteUserInteraction();
+    proc.trackUndo(mouseDown);
+    undoBtn.setEnabled(proc.canUndo());
+    redoBtn.setEnabled(proc.canRedo());
+    // gerador
+    if (proc.applyGenerateResult()) { selectLayer(layerSel); matrix.refresh(); }
+    if (genButton) {
+        const auto t = proc.isGenerating() ? juce::String("GERANDO...") : juce::String("GENERATE");
+        if (genButton->getButtonText() != t) genButton->setButtonText(t);
+    }
     if (modes.shown != juce::roundToInt(proc.apvts.getRawParameterValue("mode")->load())) modes.repaint();
     layers.repaint();
     curve.repaint();
     lfoView.repaint();
-    if ((n % 2) == 0) motionTrace.push();
-    globalGraph->refresh();
+    particleView.tick();
+    spectrumView.repaint();
+    if ((tick % 2) == 0 && page == pageMotion) motionTrace.push();
+    if (globalGraph && page == pageMotion) globalGraph->refresh();
     if (layerFilterGraph && page == pageLayer) layerFilterGraph->refresh();
     updateLayerPageVisibility();
     // sincronizado: troca RATE <-> DIVISAO e TIME <-> BARS
     const bool lsync = proc.apvts.getRawParameterValue(lfoSel == 0 ? "l1_sync" : "l2_sync")->load() > 0.5f;
     lfoDiv->setEnabled(lsync);
-    if (delayTimeKnob) { delayTimeKnob->dimmed = proc.param(P::dlSync)->getValue() > 0.5f; if (page == pageFx) delayTimeKnob->repaint(); }
     lfoRate->dimmed = lsync;
+    for (int k = 0; k < 2; ++k)
+        if (lfoRateKnob[k]) lfoRateKnob[k]->dimmed = proc.apvts.getRawParameterValue(k == 0 ? "l1_sync" : "l2_sync")->load() > 0.5f;
+    if (delayTimeKnob) delayTimeKnob->dimmed = proc.param(P::dlSync)->getValue() > 0.5f;
     const bool esync = proc.apvts.getRawParameterValue("evo_sync")->load() > 0.5f;
     evoBars->setEnabled(esync);
     evoTime->dimmed = esync;
-    const bool msync = proc.apvts.getRawParameterValue("mo_sync")->load() > 0.5f;
-    moBars->setEnabled(msync);
-    moSpeed->dimmed = msync;
     const bool on[4] = {proc.param(P::drOn)->getValue() > 0.5f, proc.param(P::chOn)->getValue() > 0.5f, proc.param(P::dlOn)->getValue() > 0.5f,
                         proc.param(P::rvOn)->getValue() > 0.5f};
     fxDrive->dimmed = !on[0]; fxChorus->dimmed = !on[1]; fxDelay->dimmed = !on[2]; fxReverb->dimmed = !on[3];
     fxPower.setToggleState(on[0] || on[1] || on[2] || on[3], juce::dontSendNotification);
-    for (auto* k : {lfoRate.get(), evoTime.get(), moSpeed.get(), fxDrive.get(), fxChorus.get(), fxDelay.get(), fxReverb.get()}) k->repaint();
-    // modo de voz, A/B, preset
+    for (auto* k : {lfoRate.get(), evoTime.get(), fxDrive, fxChorus, fxDelay, fxReverb}) k->repaint();
     const int vm = juce::roundToInt(proc.apvts.getRawParameterValue("v_mode")->load());
     vPoly.setToggleState(vm == 0, juce::dontSendNotification);
     vMono.setToggleState(vm == 1, juce::dontSendNotification);
@@ -1597,15 +1959,14 @@ void AtmosEditor::timerCallback() {
     const auto pn = proc.getPresetName() + (proc.isFavourite(proc.getPresetName()) ? "  *" : "");
     if (presetName.getButtonText() != pn) presetName.setButtonText(pn);
     presetDel.setEnabled(proc.currentUserPresetPath().isNotEmpty());
-    if ((n % 8) == 0) matrix.refresh();
-    // medidores
+    if ((tick % 8) == 0) matrix.refresh();
     meterL = std::max(proc.vis().peakL.load(), meterL * 0.85f);
     meterR = std::max(proc.vis().peakR.load(), meterR * 0.85f);
     if (proc.vis().clipped.load()) { clipHold = 45; const_cast<atmos::VisData&>(proc.vis()).clipped.store(false); }
     if (clipHold > 0) --clipHold;
     root.repaint(juce::Rectangle<int>(1144, 730, 276, 56));
-    root.repaint(juce::Rectangle<int>(376, 184, 688, 254).withTrimmedTop(230));
-    if (page == pageVoice) root.repaint(juce::Rectangle<int>(376, 184, 688, 254));
+    if (page == pageVoice || page == pageTension || page == pageMix) root.repaint(juce::Rectangle<int>(376, 184, 688, 268));
+    for (auto* pg : {&pages[size_t(pageTension)], &pages[size_t(pageMix)]}) if (pg->isVisible()) pg->repaint();
 }
 
 void AtmosEditor::paint(juce::Graphics& g) { g.fillAll(kBg); }
@@ -1617,22 +1978,19 @@ void AtmosEditor::resized() {
 
 void AtmosEditor::paintRoot(juce::Graphics& g) {
     g.fillAll(kBg);
-    // texturas minerais discretas nos cantos
     {
         juce::Random r(77);
         for (int corner = 0; corner < 4; ++corner) {
             const float cx = corner % 2 == 0 ? 0.0f : float(kBaseW), cy = corner < 2 ? 0.0f : float(kBaseH);
             for (int i = 0; i < 90; ++i) {
-                const float a = r.nextFloat() * 1.57f + (corner % 2 ? 1.57f : 0.0f) + (corner >= 2 ? (corner % 2 ? 1.57f : -1.57f) : 0.0f);
-                const float d = 20.0f + r.nextFloat() * 150.0f;
-                const float x = cx + std::cos(a) * d * (corner % 2 ? -1.0f : 1.0f) * 0.0f + (corner % 2 ? -1.0f : 1.0f) * r.nextFloat() * 170.0f;
+                const float x = cx + (corner % 2 ? -1.0f : 1.0f) * r.nextFloat() * 170.0f;
                 const float y = cy + (corner < 2 ? 1.0f : -1.0f) * r.nextFloat() * (110.0f - std::fabs(x - cx) * 0.45f);
                 g.setColour(juce::Colour(0xff9aa5a0).withAlpha(0.03f + r.nextFloat() * 0.05f));
                 g.drawLine(x, y, x + (r.nextFloat() - 0.5f) * 26.0f, y + (r.nextFloat() - 0.5f) * 12.0f, 0.6f + r.nextFloat());
             }
         }
     }
-    // ---------------- cabecalho
+    // ---------------- cabecalho (logo EPINOX original + ATMOS)
     {
         const float lw = 330.0f, lh = lw / brand::kLogoAspect;
         const juce::Rectangle<float> la((float(kBaseW) - lw) * 0.5f, 2.0f, lw, lh);
@@ -1642,7 +2000,6 @@ void AtmosEditor::paintRoot(juce::Graphics& g) {
             g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
             g.drawImage(logo, la, juce::RectanglePlacement::stretchToFit);
         }
-        // ATMOS (letras finas, espacadas, mesma largura das letras EPINOX x 0.62) e linhas laterais
         const float capH = 19.0f, tw = lw * 0.62f;
         brand::drawThinTitle(g, "ATMOS", "", (float(kBaseW) - tw) * 0.5f, la.getBottom() + 4.0f, tw, capH, juce::Colour(0xfff1f4f2), kNeon);
         const float ly = la.getBottom() + 4.0f + capH * 0.5f;
@@ -1668,8 +2025,8 @@ void AtmosEditor::paintRoot(juce::Graphics& g) {
     drawPanel(g, {20, 402, 336, 164}, "LAYER ENGINE");
     drawPanel(g, {368, 146, 704, 420}, "");
     drawPanel(g, {1084, 146, 336, 144}, "EVOLUTION ENGINE", 40.0f);
-    drawPanel(g, {1084, 298, 336, 130}, "INFINITE MOTION");
-    drawPanel(g, {1084, 436, 336, 130}, "GLOBAL FILTER");
+    drawPanel(g, {1084, 298, 336, 130}, "PARTICLE ENGINE", 40.0f);
+    drawPanel(g, {1084, 436, 336, 130}, "SPECTRAL MORPH", 40.0f);
     drawPanel(g, {20, 574, 336, 146}, "ENVELOPE");
     drawPanel(g, {368, 574, 340, 146}, "LFO");
     drawPanel(g, {1084, 574, 336, 146}, "FX", 40.0f);
@@ -1681,22 +2038,26 @@ void AtmosEditor::paintRoot(juce::Graphics& g) {
     g.setFont(uiFont(13.0f, true, 0.25f));
     g.drawText("PRESETS", 202, 742, 90, 32, juce::Justification::centredLeft);
     g.drawText("VOLUME", 1158, 742, 80, 32, juce::Justification::centredLeft);
-    // linha entre macros e display
-    g.setGradientFill(juce::ColourGradient(kNeon.withAlpha(0.0f), 520, 444, kNeon.withAlpha(0.7f), 720, 444, true));
-    g.fillRect(560.0f, 443.0f, 320.0f, 1.2f);
-    // camada selecionada (rotulo das abas SYNTH/NOISE)
+    g.setGradientFill(juce::ColourGradient(kNeon.withAlpha(0.0f), 520, 454, kNeon.withAlpha(0.7f), 720, 454, true));
+    g.fillRect(560.0f, 453.0f, 320.0f, 1.2f);
     g.setColour(kDim);
     g.setFont(uiFont(10.5f, true, 0.15f));
-    g.drawText(juce::String("LAYER ") + juce::String::charToString(juce::juce_wchar('A' + layerSel)), 648, 150, 78, 26, juce::Justification::centred);
+    g.drawText(juce::String("LAYER ") + juce::String::charToString(juce::juce_wchar('A' + layerSel)), 946, 150, 110, 26, juce::Justification::centred);
+    // paginas: painel escuro por cima da nebulosa
+    if (page != pageNebula) {
+        const auto d = juce::Rectangle<float>(376, 184, 688, 268);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff0b1110), d.getCentreX(), d.getY(), juce::Colour(0xff070909), d.getCentreX(), d.getBottom(), false));
+        g.fillRoundedRectangle(d, 5.0f);
+        g.setColour(kEdge);
+        g.drawRoundedRectangle(d.reduced(0.5f), 5.0f, 1.0f);
+    }
     // medidor de saida + clip
     {
         const float lvl = juce::jlimit(0.0f, 1.0f, std::max(meterL, meterR));
-        const int segs = 16;
-        for (int k = 0; k < segs; ++k) {
-            const float t = (float(k) + 0.5f) / float(segs);
+        for (int k = 0; k < 16; ++k) {
+            const float t = (float(k) + 0.5f) / 16.0f;
             const float db = -48.0f + 48.0f * t;
-            const bool lit = gainToDb(lvl) >= db;
-            g.setColour(lit ? (db > -3.0f ? juce::Colour(0xffffd23a) : kNeon) : kTrack);
+            g.setColour(gainToDb(lvl) >= db ? (db > -3.0f ? juce::Colour(0xffffd23a) : kNeon) : kTrack);
             g.fillRect(1362.0f + float(k) * 3.2f, 750.0f, 2.2f, 16.0f);
         }
         g.setColour(clipHold > 0 ? juce::Colour(0xffff4a3a) : kTrack);
@@ -1705,39 +2066,34 @@ void AtmosEditor::paintRoot(juce::Graphics& g) {
         g.setFont(uiFont(9.5f));
         g.drawText(proc.param(P::msVolume)->getCurrentValueAsText(), 1372, 766, 46, 14, juce::Justification::centredLeft);
     }
-    // VOICE: medidores ao vivo
     if (page == pageVoice) {
-        const auto b = juce::Rectangle<float>(376 + 10, 184 + 128, 668, 116);
-        g.setColour(kDim);
-        g.setFont(uiFont(11.0f, true, 0.1f));
+        const auto b = juce::Rectangle<float>(376 + 10, 216 + 128, 668, 100);
         const auto& v = proc.vis();
-        const int voices = v.voices.load();
+        auto stat = [&](float x, const juce::String& t, const juce::String& val) {
+            g.setColour(kDim);
+            g.setFont(uiFont(10.5f, true, 0.1f));
+            g.drawText(t, x, b.getY(), 150, 16, juce::Justification::centredLeft);
+            g.setColour(kText);
+            g.setFont(uiFont(20.0f, true));
+            g.drawText(val, x, b.getY() + 16, 150, 26, juce::Justification::centredLeft);
+        };
+        stat(b.getX(), "VOZES ATIVAS", juce::String(v.voices.load()));
+        stat(b.getX() + 120, "GRAOS ATIVOS", juce::String(v.grains.load()));
+        stat(b.getX() + 240, "CPU (PLUGIN)", juce::String(juce::roundToInt(proc.cpuLoad() * 100.0f)) + "%");
+        stat(b.getX() + 360, "MIDI LEARN", juce::String(proc.numMidiLearn()) + " CC");
         const float corr = v.correlation.load();
-        g.drawText("VOZES ATIVAS", b.getX(), b.getY(), 160, 16, juce::Justification::centredLeft);
-        g.setColour(kText);
-        g.setFont(uiFont(22.0f, true));
-        g.drawText(juce::String(voices), b.getX(), b.getY() + 16, 160, 28, juce::Justification::centredLeft);
         g.setColour(kDim);
-        g.setFont(uiFont(11.0f, true, 0.1f));
-        g.drawText("CORRELACAO ESTEREO", b.getX() + 180, b.getY(), 200, 16, juce::Justification::centredLeft);
-        const auto cb = juce::Rectangle<float>(b.getX() + 180, b.getY() + 24, 200, 10);
+        g.setFont(uiFont(10.5f, true, 0.1f));
+        g.drawText("CORRELACAO", b.getX() + 480, b.getY(), 180, 16, juce::Justification::centredLeft);
+        const auto cb = juce::Rectangle<float>(b.getX() + 480, b.getY() + 24, 180, 10);
         g.setColour(kTrack);
         g.fillRoundedRectangle(cb, 3.0f);
-        const float cx = cb.getX() + cb.getWidth() * (0.5f + 0.5f * corr);
         g.setColour(corr < 0.0f ? juce::Colour(0xffffa03a) : kNeon);
-        g.fillRect(juce::Rectangle<float>(cx - 2.0f, cb.getY() - 3.0f, 4.0f, cb.getHeight() + 6.0f));
+        g.fillRect(juce::Rectangle<float>(cb.getX() + cb.getWidth() * (0.5f + 0.5f * corr) - 2.0f, cb.getY() - 3.0f, 4.0f, cb.getHeight() + 6.0f));
         g.setColour(kDim);
-        g.setFont(uiFont(10.0f));
-        g.drawText("-1", cb.getX(), cb.getBottom() + 2, 30, 12, juce::Justification::centredLeft);
-        g.drawText("+1 (mono)", cb.getRight() - 60, cb.getBottom() + 2, 60, 12, juce::Justification::centredRight);
-        g.setFont(uiFont(11.0f, true, 0.1f));
-        g.drawText("CPU (ESTE PLUGIN)", b.getX() + 400, b.getY(), 160, 16, juce::Justification::centredLeft);
-        g.setColour(kText);
-        g.setFont(uiFont(22.0f, true));
-        g.drawText(juce::String(juce::roundToInt(proc.cpuLoad() * 100.0f)) + "%", b.getX() + 400, b.getY() + 16, 160, 28, juce::Justification::centredLeft);
-        g.setColour(kDim);
-        g.setFont(uiFont(11.0f));
-        g.drawText("PICO DE SAIDA: " + juce::String(gainToDb(std::max(meterL, meterR)), 1) + " dBFS", b.getX(), b.getY() + 60, 300, 16,
-                   juce::Justification::centredLeft);
+        g.setFont(uiFont(10.5f));
+        g.drawText("PICO DE SAIDA: " + juce::String(gainToDb(std::max(meterL, meterR)), 1) + " dBFS" +
+                       (proc.midiLearnPending() ? "      MIDI LEARN: mexa um controle MIDI..." : ""),
+                   b.getX(), b.getY() + 56, 600, 16, juce::Justification::centredLeft);
     }
 }

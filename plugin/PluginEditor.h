@@ -40,6 +40,7 @@ public:
     void attachTo(int paramIndex);
     void resized() override;
     void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
     int paramIndex() const { return pid; }
     juce::Slider slider;
     juce::Label value;
@@ -190,18 +191,50 @@ private:
     std::vector<int> visibleSlots() const;
 };
 
+// grafico do SPECTRAL MORPH (espectro transformado, ao vivo)
+class SpectrumView final : public juce::Component {
+public:
+    explicit SpectrumView(AtmosProcessor& p) : proc(p) {}
+    void paint(juce::Graphics&) override;
+private:
+    AtmosProcessor& proc;
+    std::array<float, 64> smooth{};
+};
+
+// nuvem do PARTICLE ENGINE (quantidade real de graos ativos)
+class ParticleView final : public juce::Component {
+public:
+    explicit ParticleView(AtmosProcessor& p) : proc(p) {}
+    void paint(juce::Graphics&) override;
+    void tick() { t += 0.03f; repaint(); }
+private:
+    AtmosProcessor& proc;
+    float t = 0.0f;
+};
+
+// barra de nivel ao vivo (tensao, ducking)
+class LiveBar final : public juce::Component {
+public:
+    LiveBar(std::function<float()> f, juce::String l) : get(std::move(f)), label(std::move(l)) {}
+    void paint(juce::Graphics&) override;
+private:
+    std::function<float()> get;
+    juce::String label;
+};
+
 }  // namespace ui
 
-class AtmosEditor final : public juce::AudioProcessorEditor, private juce::Timer {
+class AtmosEditor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer {
 public:
     static constexpr int kBaseW = 1440, kBaseH = 810;
     explicit AtmosEditor(AtmosProcessor&);
     ~AtmosEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
 
-    // para o validador
-    enum Page { pageNebula = 0, pageLayer, pageMod, pageFx, pageVoice, numPages };
+    enum Page { pageNebula = 0, pageLayer, pageMod, pageMotion, pageAdv, pageFx, pageTension, pageTonal, pageMix, pageGen, pageVoice, numPages };
     void showPage(int page);
     int currentPage() const { return page; }
     void selectLayer(int layer);
@@ -209,55 +242,65 @@ public:
     juce::Array<juce::Component*> visibleControls();
     juce::Component& content() { return root; }
     void refreshNow() { timerCallback(); }   // para as imagens do validador (sem timers)
+    juce::StringArray searchPresets(const juce::String& text) const;
 
 private:
     void timerCallback() override;
-    void layoutPages();
     void buildLayerPage();
+    void buildPages();
     void updateLayerPageVisibility();
     void showPresetMenu();
+    void showSearch();
     void savePresetAs(const juce::String& suggestion);
     void updateEnvLfoAttachments();
+    void chooseFile(bool wavetable);
 
     AtmosProcessor& proc;
     ui::AtmosLook look;
     juce::TooltipWindow tooltips{this, 600};
     juce::Image logo;
 
-    // tudo fica dentro de `root` (1440 x 810), escalado para o tamanho da janela
     struct Root final : juce::Component {
         AtmosEditor* ed = nullptr;
         void paint(juce::Graphics& g) override { ed->paintRoot(g); }
     } root;
     void paintRoot(juce::Graphics&);
 
-    // coluna esquerda
+    std::vector<std::unique_ptr<juce::Component>> owned;
+    template <typename T> T* own(T* c) { owned.emplace_back(c); return c; }
+    ui::Knob* knob(juce::Component& parent, int pid, const juce::String& name, const juce::String& tip, juce::Rectangle<int> b);
+    ui::Toggle* toggle(juce::Component& parent, int pid, const juce::String& txt, const juce::String& tip, juce::Rectangle<int> b);
+    ui::Choice* choice(juce::Component& parent, int pid, const juce::String& tip, juce::Rectangle<int> b);
+    juce::TextButton* button(juce::Component& parent, const juce::String& txt, const juce::String& tip, juce::Rectangle<int> b, std::function<void()> fn);
+    juce::Label* label(juce::Component& parent, const juce::String& txt, juce::Rectangle<int> b, float size = 12.0f);
+
+    // esquerda
     ui::ModeList modes{proc};
     ui::LayerList layers{proc};
-    juce::TextButton addLayer{"+"};
     // centro
-    juce::TextButton engSynth{"SYNTH"}, engNoise{"NOISE"};
+    std::array<juce::TextButton, 5> engTabs;
     std::array<juce::TextButton, numPages> pageTabs;
     ui::Nebula nebula{proc};
-    // paginas
     std::array<juce::Component, numPages> pages;
     int page = pageNebula;
     int layerSel = 0;
-    std::vector<std::unique_ptr<juce::Component>> owned;
-    std::vector<ui::Knob*> layerKnobs;        // knobs da pagina LAYER (reatados ao trocar de camada)
+    std::vector<ui::Knob*> layerKnobs;
     std::vector<ui::Toggle*> layerToggles;
     std::vector<ui::Choice*> layerChoices;
-    std::vector<juce::Component*> synthOnly, noiseOnly;
+    std::array<std::vector<juce::Component*>, 5> engineOnly;   // controles de cada motor na pagina LAYER
     std::unique_ptr<ui::FilterGraph> layerFilterGraph;
+    juce::Label* layerFileLabel = nullptr;
     ui::Knob* delayTimeKnob = nullptr;
+    ui::Knob* lfoRateKnob[2] = {nullptr, nullptr};
     // direita
     ui::CurveEditor curve{proc};
-    std::unique_ptr<ui::Toggle> evoOn, moSync;
-    std::unique_ptr<ui::Knob> evoTime, evoAmount, moAmount, moSpeed, moComplex, gfCut, gfReso;
-    std::unique_ptr<ui::Choice> evoCurve, evoPlay, evoTrig, evoBars, moBars, gfType;
-    std::unique_ptr<ui::Toggle> evoSync;
-    ui::MotionTrace motionTrace{proc};
+    std::unique_ptr<ui::Knob> evoTime, evoAmount;
+    std::unique_ptr<ui::Choice> evoCurve, evoPlay, evoTrig, evoBars;
+    std::unique_ptr<ui::Toggle> evoOn, evoSync;
+    ui::ParticleView particleView{proc};
+    ui::SpectrumView spectrumView{proc};
     std::unique_ptr<ui::FilterGraph> globalGraph;
+    ui::MotionTrace motionTrace{proc};
     // baixo
     juce::TextButton env1Btn{"ENV 1"}, env2Btn{"ENV 2"}, lfo1Btn{"LFO 1"}, lfo2Btn{"LFO 2"};
     int envSel = 0, lfoSel = 0;
@@ -267,18 +310,23 @@ private:
     ui::LfoView lfoView{proc};
     ui::MatrixPanel matrix{proc};
     juce::TextButton fxPower{""};
-    std::unique_ptr<ui::Knob> fxDrive, fxChorus, fxDelay, fxReverb;
+    ui::Knob *fxDrive = nullptr, *fxChorus = nullptr, *fxDelay = nullptr, *fxReverb = nullptr;
     // rodape
     juce::TextButton abA{"A"}, abB{"B"}, abMenu{"..."};
-    juce::TextButton presetPrev{"<"}, presetNext{">"}, presetName{""}, presetSave{"SAVE"}, presetDup{"COPY"}, presetDel{"DEL"};
+    juce::TextButton presetPrev{"<"}, presetNext{">"}, presetName{""}, presetSave{"SAVE"}, presetDup{"COPY"}, presetDel{"DEL"}, undoBtn{"UNDO"}, redoBtn{"REDO"};
     juce::TextButton vPoly{"POLY"}, vMono{"MONO"}, vLegato{"LEGATO"}, panicBtn{"PANIC"}, stopBtn{"STOP"};
     std::unique_ptr<ui::Toggle> holdBtn;
     juce::Slider volume;
     std::unique_ptr<ui::SliderAtt> volumeAtt;
+    // gerador
+    juce::ComboBox genCategory;
+    juce::Slider genSeed, genVariation, genComplexity, genIntensity;
+    std::vector<std::pair<juce::TextButton*, bool*>> genToggles;
+    juce::TextButton* genButton = nullptr;
     float meterL = 0, meterR = 0;
-    bool clipLed = false;
     int clipHold = 0;
+    int tick = 0;
+    std::shared_ptr<juce::FileChooser> chooser;
 
-    friend struct Root;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AtmosEditor)
 };

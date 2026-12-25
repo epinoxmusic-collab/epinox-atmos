@@ -9,6 +9,10 @@
 #include <cstring>
 #include <string_view>
 
+#include "Granular.h"
+#include "Sample.h"
+#include "Wavetable.h"
+
 namespace atmos {
 
 enum class PType : uint8_t { Float, Int, Bool, Choice };
@@ -24,9 +28,12 @@ struct ParamSpec {
 };
 
 // ------------------------------------------------------------------ listas de opcoes
-inline constexpr const char* kModes = "ATMOS|DARK ATMOS|ETHEREAL|DRONE|CINEMATIC|ORGANIC|EVOLVING";
-inline constexpr int kNumModes = 7;
-inline constexpr const char* kEngines = "SYNTH|NOISE";
+inline constexpr const char* kModes = "ATMOS|DARK ATMOS|ETHEREAL|DRONE|CINEMATIC|ORGANIC|EVOLVING|GRANULAR";
+inline constexpr int kNumModes = 8;
+// ordem na interface (a do mockup): GRANULAR entre DRONE e CINEMATIC; o indice do parametro nao muda
+inline constexpr int kModeDisplayOrder[kNumModes] = {0, 1, 2, 3, 7, 4, 5, 6};
+inline constexpr const char* kEngines = "SYNTH|NOISE|WAVETABLE|GRANULAR|SAMPLE";
+inline constexpr int kNumEngines = 5;
 inline constexpr const char* kWaves = "Sine|Triangle|Saw|Square|Pulse|Super Saw|Harmonic Wave|Spectral Wave|Noise Wave";
 inline constexpr int kNumWaves = 9;
 inline constexpr const char* kFilterTypes = "Off|Low Pass 12|Low Pass 24|High Pass 12|High Pass 24|Band Pass|Notch|Ladder|Formant|Resonator";
@@ -44,18 +51,27 @@ inline constexpr const char* kEvoTrig = "Continuous|Per Note|Transport Sync";
 inline constexpr const char* kMotionBars = "1 Bar|2 Bars|4 Bars|8 Bars|16 Bars|32 Bars";
 inline constexpr const char* kModSources =
     "ENV 1|ENV 2|LFO 1|LFO 2|Evolution|Motion|Random Smooth|Velocity|Aftertouch|Mod Wheel|Key Tracking|"
-    "Macro Depth|Macro Evolution|Macro Emotion|Macro Density|Macro Motion|Macro Space";
-inline constexpr int kNumModSources = 17;
+    "Macro Depth|Macro Evolution|Macro Emotion|Macro Density|Macro Motion|Macro Space|Particle Engine|Tension";
+inline constexpr int kNumModSources = 19;
 inline constexpr const char* kModDests =
     "Layer Volume|Layer A Volume|Layer B Volume|Layer C Volume|Layer D Volume|Layer Pan|Oscillator Pitch|Filter Cutoff|"
     "Resonance|Harmonic Content|Noise Amount|Layer Crossfade|Stereo Width|Drive|Chorus Mix|Delay Mix|Delay Feedback|"
-    "Reverb Mix|Evolution Amount|Motion Amount|Global Cutoff";
-inline constexpr int kNumModDests = 21;
+    "Reverb Mix|Evolution Amount|Motion Amount|Global Cutoff|Wavetable Position|Grain Size|Grain Density|Grain Position|Particle Mix|Spectral Morph|Tension Amount";
+inline constexpr int kNumModDests = 28;
 inline constexpr const char* kDriveTypes = "Analog|Tube|Tape|Soft Clip|Harmonic Drive";
 inline constexpr const char* kDelayTypes = "Stereo|Ping Pong|Analog|Tape|Diffuse Delay|Reverse Delay";
 inline constexpr const char* kDelayDivs = "1/32|1/16|1/16D|1/8T|1/8|1/8D|1/4T|1/4|1/4D|1/2|1/2D|1 Bar";
 inline constexpr const char* kReverbTypes = "Dark Space|Warm Hall|Cosmic Space|Cinematic|Shimmer|Infinite";
 inline constexpr const char* kVoiceModes = "POLY|MONO|LEGATO";
+inline constexpr const char* kTensionModes = "Subtle Tension|Dark Tension|Rising Tension|Cinematic Tension|Harmonic Pressure|Suspended Atmosphere|Emotional Tension";
+inline constexpr const char* kTensionRise = "1 Bar|2 Bars|4 Bars|8 Bars|16 Bars|32 Bars";
+inline constexpr const char* kRoots = "C|C#|D|D#|E|F|F#|G|G#|A|A#|B";
+inline constexpr const char* kScales = "Chromatic|Major|Minor|Harmonic Minor|Dorian|Phrygian|Lydian|Pentatonic";
+inline constexpr const char* kIntervals = "Off|Octave|Fifth|Triad|Sus2|Sus4|Seventh|Ninth";
+inline constexpr const char* kDuckModes = "BPM|MIDI (canal 16)|Sidechain";
+inline constexpr const char* kDuckRates = "1/16|1/8|1/4|1/2|1 Bar";
+inline constexpr const char* kDuckBands = "Full|Lows|Low-Mids";
+inline constexpr const char* kLayerLfoDests = "Pitch|Cutoff|Level|Pan|Harmonic|WT Position|Grain Position";
 inline constexpr const char* kQuality = "ECO|HIGH|ULTRA";
 
 // ------------------------------------------------------------------ indices
@@ -85,6 +101,15 @@ enum : int {
     vMode, vHold, vGlide, vBend, vLimit, vQuality,
     stWidth, stLowMono, stLowFreq,
     msVolume, msTune, msProtect,
+    // v0.2: PARTICLE ENGINE
+    ptOn, ptMode, ptGrain, ptSpread, ptMix, ptDensity, ptPitch, ptPitchRand, ptPosRand, ptReverse, ptFreeze, ptFeedback,
+    // v0.3: SPECTRAL MORPH, TENSION, TONALITY
+    spOn, spMorph, spTone, spEmph, spBlur, spFreeze, spSmear, spShift, spDensity, spFormant, spIsolate,
+    tnOn, tnMode, tnAmount, tnIntensity, tnDissonance, tnRise, tnDrift, tnResolution, tnMovement,
+    toOn, toRoot, toScale, toIntervals, toOctaves, toDetune, toAtonal, toKeyTrack,
+    // v0.4: MIX FIT + DUCKING, LFO por voz
+    mfOn, mfBackground, mfLowClean, mfPresence, mfDistance, mfAir, mfDuck, mfDuckMode, mfDuckRate, mfAttack, mfRelease, mfDuckBand,
+    l1Voice, l2Voice,
     numGlobal
 };
 }  // namespace P
@@ -95,6 +120,12 @@ enum : int {
     on = 0, solo, mute, engine, wave, level, pan, oct, semi, fine, width, unison, detune, drift, harmonic, phase, randPhase,
     fType, cutoff, reso, fDrive, keyTrack, fEnv, fVel, send, keyLo, keyHi, velLo, velHi, envScale,
     nType, nColor, nDensity, nMove, nReso, nRandom, nTexture,
+    // v0.2: WAVETABLE, SAMPLE, GRANULAR
+    wtTable, wtPos, wtDrift, wtStereo,
+    smpSrc, smpRoot, smpTrack, smpStart, smpEnd, smpLoop, smpXfade, smpRev,
+    grSize, grDensity, grPos, grScan, grPitch, grSpread, grPosRand, grPitchRand, grReverse, grEnv, grFreeze,
+    // v0.4: LFO da camada
+    lfShape, lfRate, lfDepth, lfDest,
     count
 };
 }  // namespace L
@@ -138,14 +169,14 @@ inline constexpr std::array<ParamSpec, P::numGlobal> kGlobalSpecs{{
     F("mo_amount", "Motion Amount", 0, 1, 0.35f, 0, "%"), F("mo_speed", "Motion Speed", 0.005f, 2, 0.08f, 0.15f, "Hz"),
     I("mo_complex", "Motion Complexity", 1, 4, 2, ""), I("mo_seed", "Motion Seed", 0, 9999, 1977, ""),
     B("mo_sync", "Motion Sync", 0), C("mo_bars", "Motion Bars", kMotionBars, 6, 2),
-    B("mx1_on", "Mod 1 On", 0), C("mx1_src", "Mod 1 Source", kModSources, 17, 2), C("mx1_dst", "Mod 1 Destination", kModDests, 21, 7), F("mx1_amt", "Mod 1 Amount", -1, 1, 0, 0, "%"),
-    B("mx2_on", "Mod 2 On", 0), C("mx2_src", "Mod 2 Source", kModSources, 17, 1), C("mx2_dst", "Mod 2 Destination", kModDests, 21, 18), F("mx2_amt", "Mod 2 Amount", -1, 1, 0, 0, "%"),
-    B("mx3_on", "Mod 3 On", 0), C("mx3_src", "Mod 3 Source", kModSources, 17, 5), C("mx3_dst", "Mod 3 Destination", kModDests, 21, 9), F("mx3_amt", "Mod 3 Amount", -1, 1, 0, 0, "%"),
-    B("mx4_on", "Mod 4 On", 0), C("mx4_src", "Mod 4 Source", kModSources, 17, 3), C("mx4_dst", "Mod 4 Destination", kModDests, 21, 5), F("mx4_amt", "Mod 4 Amount", -1, 1, 0, 0, "%"),
-    B("mx5_on", "Mod 5 On", 0), C("mx5_src", "Mod 5 Source", kModSources, 17, 7), C("mx5_dst", "Mod 5 Destination", kModDests, 21, 7), F("mx5_amt", "Mod 5 Amount", -1, 1, 0, 0, "%"),
-    B("mx6_on", "Mod 6 On", 0), C("mx6_src", "Mod 6 Source", kModSources, 17, 9), C("mx6_dst", "Mod 6 Destination", kModDests, 21, 9), F("mx6_amt", "Mod 6 Amount", -1, 1, 0, 0, "%"),
-    B("mx7_on", "Mod 7 On", 0), C("mx7_src", "Mod 7 Source", kModSources, 17, 8), C("mx7_dst", "Mod 7 Destination", kModDests, 21, 7), F("mx7_amt", "Mod 7 Amount", -1, 1, 0, 0, "%"),
-    B("mx8_on", "Mod 8 On", 0), C("mx8_src", "Mod 8 Source", kModSources, 17, 6), C("mx8_dst", "Mod 8 Destination", kModDests, 21, 5), F("mx8_amt", "Mod 8 Amount", -1, 1, 0, 0, "%"),
+    B("mx1_on", "Mod 1 On", 0), C("mx1_src", "Mod 1 Source", kModSources, kNumModSources, 2), C("mx1_dst", "Mod 1 Destination", kModDests, kNumModDests, 7), F("mx1_amt", "Mod 1 Amount", -1, 1, 0, 0, "%"),
+    B("mx2_on", "Mod 2 On", 0), C("mx2_src", "Mod 2 Source", kModSources, kNumModSources, 1), C("mx2_dst", "Mod 2 Destination", kModDests, kNumModDests, 18), F("mx2_amt", "Mod 2 Amount", -1, 1, 0, 0, "%"),
+    B("mx3_on", "Mod 3 On", 0), C("mx3_src", "Mod 3 Source", kModSources, kNumModSources, 5), C("mx3_dst", "Mod 3 Destination", kModDests, kNumModDests, 9), F("mx3_amt", "Mod 3 Amount", -1, 1, 0, 0, "%"),
+    B("mx4_on", "Mod 4 On", 0), C("mx4_src", "Mod 4 Source", kModSources, kNumModSources, 3), C("mx4_dst", "Mod 4 Destination", kModDests, kNumModDests, 5), F("mx4_amt", "Mod 4 Amount", -1, 1, 0, 0, "%"),
+    B("mx5_on", "Mod 5 On", 0), C("mx5_src", "Mod 5 Source", kModSources, kNumModSources, 7), C("mx5_dst", "Mod 5 Destination", kModDests, kNumModDests, 7), F("mx5_amt", "Mod 5 Amount", -1, 1, 0, 0, "%"),
+    B("mx6_on", "Mod 6 On", 0), C("mx6_src", "Mod 6 Source", kModSources, kNumModSources, 9), C("mx6_dst", "Mod 6 Destination", kModDests, kNumModDests, 9), F("mx6_amt", "Mod 6 Amount", -1, 1, 0, 0, "%"),
+    B("mx7_on", "Mod 7 On", 0), C("mx7_src", "Mod 7 Source", kModSources, kNumModSources, 8), C("mx7_dst", "Mod 7 Destination", kModDests, kNumModDests, 7), F("mx7_amt", "Mod 7 Amount", -1, 1, 0, 0, "%"),
+    B("mx8_on", "Mod 8 On", 0), C("mx8_src", "Mod 8 Source", kModSources, kNumModSources, 6), C("mx8_dst", "Mod 8 Destination", kModDests, kNumModDests, 5), F("mx8_amt", "Mod 8 Amount", -1, 1, 0, 0, "%"),
     B("dr_on", "Drive On", 0), C("dr_type", "Drive Type", kDriveTypes, 5, 0), F("dr_amount", "Drive", 0, 1, 0.18f, 0, "%"),
     F("dr_tone", "Drive Tone", 0, 1, 0.5f, 0, "%"), F("dr_mix", "Drive Mix", 0, 1, 1.0f, 0, "%"),
     B("ch_on", "Chorus On", 0), F("ch_rate", "Chorus Rate", 0.02f, 5, 0.35f, 0.6f, "Hz"), F("ch_depth", "Chorus Depth", 0, 1, 0.5f, 0, "%"),
@@ -169,11 +200,35 @@ inline constexpr std::array<ParamSpec, P::numGlobal> kGlobalSpecs{{
     F("st_lowfreq", "Low Mono Frequency", 40, 300, 120, 120, "Hz"),
     F("ms_volume", "Master Volume", -60, 6, -6.0f, -12.0f, "dB"), F("ms_tune", "Master Tune", -100, 100, 0, 0, "ct"),
     B("ms_protect", "Output Protection", 1),
+    B("pt_on", "Particle On", 0), C("pt_mode", "Particle Mode", kParticleModes, 8, 0),
+    F("pt_grain", "Particle Grain", 5, 2000, 280, 250, "ms"), F("pt_spread", "Particle Spread", 0, 1, 0.72f, 0, "%"),
+    F("pt_mix", "Particle Mix", 0, 1, 0.46f, 0, "%"), F("pt_density", "Particle Density", 0, 1, 0.5f, 0, "%"),
+    F("pt_pitch", "Particle Pitch", -24, 24, 0, 0, "st"), F("pt_pitchrand", "Particle Pitch Random", 0, 1, 0, 0, "%"),
+    F("pt_posrand", "Particle Position Random", 0, 1, 0.5f, 0, "%"), F("pt_reverse", "Particle Reverse", 0, 1, 0, 0, "%"),
+    B("pt_freeze", "Particle Freeze", 0), F("pt_feedback", "Particle Feedback", 0, 0.7f, 0, 0, "%"),
+    B("sp_on", "Spectral On", 0), F("sp_morph", "Spectral Morph", 0, 1, 0.56f, 0, "%"), F("sp_tone", "Spectral Tone", 0, 1, 0.5f, 0, "%"),
+    F("sp_emph", "Harmonic Emphasis", 0, 1, 0, 0, "%"), F("sp_blur", "Spectral Blur", 0, 1, 0, 0, "%"), B("sp_freeze", "Spectral Freeze", 0),
+    F("sp_smear", "Frequency Smear", 0, 1, 0, 0, "%"), F("sp_shift", "Spectral Shift", -12, 12, 0, 0, "st"),
+    F("sp_density", "Spectral Density", 0, 1, 0.5f, 0, "%"), F("sp_formant", "Formant Morph", -12, 12, 0, 0, "st"),
+    F("sp_isolate", "Harmonic Isolation", -1, 1, 0, 0, "%"),
+    B("tn_on", "Tension On", 0), C("tn_mode", "Tension Mode", kTensionModes, 7, 2), F("tn_amount", "Tension", 0, 1, 0.5f, 0, "%"),
+    F("tn_intensity", "Tension Intensity", 0, 1, 0.5f, 0, "%"), F("tn_dissonance", "Dissonance", 0, 1, 0.3f, 0, "%"),
+    C("tn_rise", "Tension Rise", kTensionRise, 6, 3), F("tn_drift", "Harmonic Drift", 0, 1, 0.3f, 0, "%"),
+    F("tn_resolution", "Resolution", 0, 1, 0.4f, 0, "%"), F("tn_movement", "Tension Movement", 0, 1, 0.3f, 0, "%"),
+    B("to_on", "Tonality On", 0), C("to_root", "Root Note", kRoots, 12, 0), C("to_scale", "Scale", kScales, 8, 2),
+    C("to_intervals", "Harmonic Intervals", kIntervals, 8, 0), I("to_octaves", "Octave Layers", 0, 2, 0, ""),
+    F("to_detune", "Interval Detune", 0, 1, 0.2f, 0, "%"), B("to_atonal", "Atonal Mode", 0), F("to_keytrack", "Tonality Key Tracking", 0, 1, 1, 0, "%"),
+    B("mf_on", "Mix Fit On", 0), F("mf_background", "Background", 0, 1, 0, 0, "%"), F("mf_lowclean", "Low Clean", 20, 500, 20, 120, "Hz"),
+    F("mf_presence", "Presence", -1, 1, 0, 0, "%"), F("mf_distance", "Distance", 0, 1, 0, 0, "%"), F("mf_air", "Air", -1, 1, 0, 0, "%"),
+    F("mf_duck", "Ducking", 0, 1, 0, 0, "%"), C("mf_duckmode", "Ducking Trigger", kDuckModes, 3, 0), C("mf_duckrate", "Ducking Rate", kDuckRates, 5, 2),
+    F("mf_attack", "Ducking Attack", 0.1f, 100, 5, 10, "ms"), F("mf_release", "Ducking Release", 10, 1000, 220, 200, "ms"),
+    C("mf_duckband", "Ducking Band", kDuckBands, 3, 0),
+    B("l1_voice", "LFO 1 Per Voice", 0), B("l2_voice", "LFO 2 Per Voice", 0),
 }};
 
 // tabela de uma camada (o ID real leva o prefixo "a_", "b_", "c_", "d_")
 inline constexpr std::array<ParamSpec, L::count> kLayerSpecs{{
-    B("on", "On", 1), B("solo", "Solo", 0), B("mute", "Mute", 0), C("engine", "Engine", kEngines, 2, 0),
+    B("on", "On", 1), B("solo", "Solo", 0), B("mute", "Mute", 0), C("engine", "Engine", kEngines, kNumEngines, 0),
     C("wave", "Wave", kWaves, kNumWaves, 2), F("level", "Volume", 0, 1, 0.8f, 0, "%"), F("pan", "Pan", -1, 1, 0, 0, ""),
     I("oct", "Octave", -3, 3, 0, ""), I("semi", "Semitone", -12, 12, 0, "st"), F("fine", "Fine Tune", -100, 100, 0, 0, "ct"),
     F("width", "Stereo Width", 0, 1, 0.6f, 0, "%"), I("unison", "Unison", 1, 7, 3, ""), F("detune", "Detune", 0, 1, 0.25f, 0, "%"),
@@ -190,6 +245,18 @@ inline constexpr std::array<ParamSpec, L::count> kLayerSpecs{{
     F("ndensity", "Noise Density", 0, 1, 0.5f, 0, "%"), F("nmove", "Noise Movement", 0, 1, 0.4f, 0, "%"),
     F("nreso", "Noise Resonance", 0, 1, 0.3f, 0, "%"), F("nrandom", "Noise Randomness", 0, 1, 0.3f, 0, "%"),
     F("ntexture", "Noise Texture", 0, 1, 0.5f, 0, "%"),
+    C("wt_table", "Wavetable", kWaveTables, 11, 0), F("wt_pos", "Wavetable Position", 0, 1, 0.3f, 0, "%"),
+    F("wt_drift", "Wavetable Drift", 0, 1, 0.2f, 0, "%"), F("wt_stereo", "Stereo Morphing", 0, 1, 0.2f, 0, "%"),
+    C("smp_src", "Sample Source", kSampleSources, 9, 1), I("smp_root", "Root Note", 0, 127, 60, ""), B("smp_track", "Pitch Tracking", 1),
+    F("smp_start", "Start Position", 0, 1, 0, 0, "%"), F("smp_end", "End Position", 0, 1, 1, 0, "%"), B("smp_loop", "Loop", 1),
+    F("smp_xfade", "Crossfade Loop", 0, 0.5f, 0.1f, 0, "%"), B("smp_rev", "Reverse", 0),
+    F("gr_size", "Grain Size", 5, 2000, 150, 200, "ms"), F("gr_density", "Grain Density", 0.5f, 200, 24, 30, "Hz"),
+    F("gr_pos", "Grain Position", 0, 1, 0.3f, 0, "%"), F("gr_scan", "Scan Speed", -2, 2, 0.1f, 0, "x"),
+    F("gr_pitch", "Grain Pitch", -24, 24, 0, 0, "st"), F("gr_spread", "Stereo Randomization", 0, 1, 0.6f, 0, "%"),
+    F("gr_posrand", "Position Randomization", 0, 1, 0.15f, 0, "%"), F("gr_pitchrand", "Pitch Randomization", 0, 1, 0, 0, "%"),
+    F("gr_reverse", "Reverse Probability", 0, 1, 0, 0, "%"), C("gr_env", "Grain Envelope", kGrainEnvs, 4, 0), B("gr_freeze", "Freeze", 0),
+    C("lf_shape", "Layer LFO Shape", kLfoShapes, 9, 0), F("lf_rate", "Layer LFO Rate", 0.01f, 20, 0.3f, 1.0f, "Hz"),
+    F("lf_depth", "Layer LFO Depth", 0, 1, 0, 0, "%"), C("lf_dest", "Layer LFO Destination", kLayerLfoDests, 7, 1),
 }};
 
 #undef F
