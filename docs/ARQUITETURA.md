@@ -54,7 +54,7 @@ Curva de até 16 pontos (editor gráfico), lida sem trava (buffer duplo). Fase a
 Grãos pré-alocados (64 por camada e voz; a qualidade limita a 16/32/64; PARTICLE ×2), envelope Hann/Tukey/Triangle/Decay, posição/pitch/estéreo aleatórios com semente, freeze, probabilidade de reverse, normalização pela sobreposição. O PARTICLE ENGINE grava 4,5 s do som (anel) e tira os grãos dali; FEEDBACK ≤ 70% com corte em 120 Hz. Contador de grãos na interface.
 
 ## 11. Processamento espectral (SPECTRAL MORPH)
-STFT N = 1024/2048/4096 (ECO/HIGH/ULTRA), hop N/4, janela Hann, fase sintetizada (vocoder de fase), normalização de energia por quadro. Tilt (TONE), ênfase de picos, blur no tempo, smear em frequência, shift, formant, density, isolação harmônico/ruído, freeze. Em paralelo com o som direto: latência declarada 0 (a parte espectral chega N amostras depois). Reconstrução sem efeito: SNR 88 dB.
+STFT N = 1024/2048/4096 (ECO/HIGH/ULTRA), hop N/4, janela Hann, fase sintetizada (vocoder de fase), normalização de energia por quadro. Tilt (TONE), ênfase de picos, blur no tempo, smear em frequência, shift, formant, density, isolação harmônico/ruído, freeze. Em paralelo com o som direto: latência declarada 0 (a parte espectral chega N amostras depois). Com SPECTRAL ALIGN (v1.1) o som direto também é atrasado N amostras (no mesmo anel da STFT, mesmo com o SPECTRAL desligado) e o plugin declara N ao host. Reconstrução sem efeito: SNR 88 dB.
 
 ## 12. COSMIC NOISE ENGINE
 Gerador colorido (white, pink de Kellet, brown, blue, violet) + tipos processados que combinam filtros SVF modulados, ressonadores em pente inarmônicos, rajadas (sample & hold), estalos esparsos, respiração, ondas, modulação em anel. Controles reais: COLOR (inclinação), DENSITY, MOVEMENT, RESONANCE, RANDOMNESS, TEXTURE, SPREAD (descorrelação estéreo).
@@ -91,10 +91,10 @@ Taxa de controle de 16 amostras, coeficientes de filtro só no passo de controle
 Tudo reservado no `prepare()` (vozes, grãos, linhas de atraso, reverb, STFT, tabelas). Nenhum `new`/`vector` na thread de áudio; MIDI vai para um vetor com capacidade fixa. Amostras e tabelas do usuário são lidas na thread da interface e trocadas por ponteiro atômico; a antiga é liberada 2 s depois (nunca no áudio).
 
 ## 23. Latência
-0 amostras. O SPECTRAL MORPH roda em paralelo com o som direto, então nada é atrasado no caminho direto.
+0 amostras por padrão. Com SPECTRAL ALIGN: 1024/2048/4096 amostras (ECO/HIGH/ULTRA), declaradas ao host (o processador confere a cada 250 ms e no prepareToPlay).
 
 ## 24. Dependências
-JUCE 8.0.12 (baixado pelo CMake), CMake 3.22+, C++20. Instaladores: Inno Setup 6 (Windows), pkgbuild/productbuild (Mac). Nenhum serviço externo.
+JUCE 8.0.12 e clap-juce-extensions (commit fixo, MIT) baixados pelo CMake, CMake 3.22+, C++20. Instaladores: Inno Setup 6 (Windows), pkgbuild/productbuild (Mac). Nenhum serviço externo.
 
 ## 25. Plano incremental
 - **0.1**: fases 1, 2, 3 + LFO/matriz/macros/FX/interface.

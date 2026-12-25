@@ -2,7 +2,7 @@
 // som identico ao nucleo testado, parametros, estado salvo/restaurado, presets de fabrica e de usuario, A/B, varias taxas e
 // tamanhos de bloco, saida mono, e a interface (todas as paginas, sem controles fora da janela ou sobrepostos).
 // Uso: AtmosPluginCheck            -> verificacoes (sai com codigo != 0 se algo falhar)
-//      AtmosPluginCheck --snapshot <pasta>  -> grava PNGs da interface
+//      AtmosPluginCheck --snapshot <pasta> [escala]  -> grava PNGs da interface (escala 2 = imagens 2880 x 1620)
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -131,7 +131,7 @@ static double rmsOf(const std::vector<float>& v, size_t a, size_t b) {
     return std::sqrt(acc / double(std::max<size_t>(1, b - a)));
 }
 
-static int snapshots(const juce::File& dir) {
+static int snapshots(const juce::File& dir, float scale = 1.0f) {
     dir.createDirectory();
     AtmosProcessor p;
     p.loadFactoryPreset(1);   // Nebula Atmos
@@ -146,7 +146,7 @@ static int snapshots(const juce::File& dir) {
         if (pg == AtmosEditor::pageLayer) ae->selectLayer(1);
         for (int i = 0; i < 60; ++i) { renderProc(p, 48000.0, 512, 0.03, {}, 2, false); ae->refreshNow(); }
         pump(30);
-        const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+        const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
         juce::PNGImageFormat png;
         auto f = dir.getChildFile(juce::String("EPINOX-ATMOS-v") + JucePlugin_VersionString + "-" + names[pg] + ".png");
         f.deleteFile();
@@ -158,7 +158,7 @@ static int snapshots(const juce::File& dir) {
     {
         auto shot = [&](const juce::String& nm) {
             ae->refreshNow();
-            const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+            const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
             juce::PNGImageFormat png;
             auto f = dir.getChildFile(juce::String("EPINOX-ATMOS-v") + JucePlugin_VersionString + "-" + nm + ".png");
             f.deleteFile();
@@ -183,7 +183,7 @@ static int snapshots(const juce::File& dir) {
         ae->selectLayer(1);
         ae->showPage(AtmosEditor::pageLayer);
         ae->refreshNow();
-        const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+        const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
         juce::PNGImageFormat png;
         auto f = dir.getChildFile(juce::String("EPINOX-ATMOS-v") + JucePlugin_VersionString + "-layer-" + engNames[eng] + ".png");
         f.deleteFile();
@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
     SetUnhandledExceptionFilter(reportCrash);
 #endif   // sem buffer: se travar no CI, a ultima secao aparece no log
     juce::ScopedJuceInitialiser_GUI gui;
-    if (argc >= 3 && juce::String(argv[1]) == "--snapshot") return snapshots(juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]));
+    if (argc >= 3 && juce::String(argv[1]) == "--snapshot") return snapshots(juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]), argc >= 4 ? juce::jlimit(1.0f, 3.0f, float(std::atof(argv[3]))) : 1.0f);
 
     // ---------------- 1. tipo de plugin
     {
