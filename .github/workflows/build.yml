@@ -22,8 +22,8 @@ jobs:
         run: echo "VER=$(sed -n 's/^project([A-Za-z_]* VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -1)" >> "$GITHUB_ENV"
       - name: Configurar (baixa o JUCE e aplica a janela por software)
         run: cmake -S . -B build
-      - name: Compilar (nucleo, testes, VST3, validacao)
-        run: cmake --build build --config Release --target AtmosCoreTests EpinoxAtmos_VST3 AtmosPluginCheck --parallel
+      - name: Compilar (nucleo, testes, VST3, CLAP, validacao)
+        run: cmake --build build --config Release --target AtmosCoreTests EpinoxAtmos_VST3 EpinoxAtmos_CLAP AtmosPluginCheck AtmosClapCheck --parallel
       - name: Testes do nucleo DSP
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Validacao do plugin (som, estado, presets, interface, renderizador)
@@ -31,16 +31,22 @@ jobs:
           CHK=$(find build -name "AtmosPluginCheck.exe" | head -1)
           "$CHK"
           "$CHK" --snapshot ui-snapshots
+      - name: Verificacao do CLAP (abre como uma DAW e toca um acorde)
+        run: |
+          CC=$(find build -name "AtmosClapCheck.exe" | head -1)
+          CL=$(find build -name "EPINOX ATMOS.clap" -path "*Release*" | head -1)
+          "$CC" "$(cygpath -w "$PWD/$CL")"
       - name: Instalador (Inno Setup)
         run: |
           VER=$(sed -n 's/^project(EpinoxAtmos VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress; fi
           VST3DIR=$(cygpath -w "$PWD/$(dirname "$(find build -type d -name 'EPINOX ATMOS.vst3' -path '*Release*' | head -1)")")
-          echo "VST3 em: $VST3DIR"
+          CLAPDIR=$(cygpath -w "$PWD/$(dirname "$(find build -name 'EPINOX ATMOS.clap' -path '*Release*' | head -1)")")
+          echo "VST3 em: $VST3DIR / CLAP em: $CLAPDIR"
           export MSYS_NO_PATHCONV=1
           export MSYS2_ARG_CONV_EXCL="*"
-          "$ISCC" "/DAppVersion=$VER" "/DVst3Dir=$VST3DIR" installer/windows/EpinoxAtmos.iss
+          "$ISCC" "/DAppVersion=$VER" "/DVst3Dir=$VST3DIR" "/DClapDir=$CLAPDIR" installer/windows/EpinoxAtmos.iss
           ls -la installer-out
       - name: pluginval (validador externo, nivel 5) - informativo
         continue-on-error: true
@@ -68,8 +74,8 @@ jobs:
         run: echo "VER=$(sed -n 's/^project([A-Za-z_]* VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -1)" >> "$GITHUB_ENV"
       - name: Configurar (universal arm64 + x86_64)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - name: Compilar (nucleo, testes, VST3, AU, validacao)
-        run: cmake --build build --target AtmosCoreTests EpinoxAtmos_VST3 EpinoxAtmos_AU AtmosPluginCheck --parallel
+      - name: Compilar (nucleo, testes, VST3, AU, CLAP, validacao)
+        run: cmake --build build --target AtmosCoreTests EpinoxAtmos_VST3 EpinoxAtmos_AU EpinoxAtmos_CLAP AtmosPluginCheck AtmosClapCheck --parallel
       - name: Testes do nucleo DSP
         run: ctest --test-dir build --output-on-failure
       - name: Validacao do plugin
@@ -77,16 +83,21 @@ jobs:
           CHK=$(find build -type f -name AtmosPluginCheck -perm +111 | head -1)
           "$CHK"
           "$CHK" --snapshot ui-snapshots
+      - name: Verificacao do CLAP (abre como uma DAW e toca um acorde)
+        run: |
+          CC=$(find build -type f -name AtmosClapCheck -perm +111 | head -1)
+          CL=$(find build -type d -name "EPINOX ATMOS.clap" -path "*Release*" | head -1)
+          "$CC" "$CL"
       - name: Conferir arquiteturas e macOS minimo (Intel 10.13 / Apple Silicon 11)
         run: |
           set -euo pipefail
-          for B in "$(find build -type d -name 'EPINOX ATMOS.vst3' -path '*Release*' | head -1)" "$(find build -type d -name 'EPINOX ATMOS.component' -path '*Release*' | head -1)"; do
+          for B in "$(find build -type d -name 'EPINOX ATMOS.vst3' -path '*Release*' | head -1)" "$(find build -type d -name 'EPINOX ATMOS.component' -path '*Release*' | head -1)" "$(find build -type d -name 'EPINOX ATMOS.clap' -path '*Release*' | head -1)"; do
             BIN="$B/Contents/MacOS/EPINOX ATMOS"
             lipo -archs "$BIN"
             vtool -arch x86_64 -show-build "$BIN" | grep -Eq "(minos|version)[[:space:]]+10\.13" || { echo "ERRO: x86_64 nao esta em 10.13"; exit 1; }
             vtool -arch arm64 -show-build "$BIN" | grep -Eq "minos[[:space:]]+11\.0" || { echo "ERRO: arm64 nao esta em 11.0"; exit 1; }
           done
-      - name: Instalador (.pkg com VST3 + AU)
+      - name: Instalador (.pkg com VST3 + AU + CLAP)
         run: |
           VER=$(sed -n 's/^project(EpinoxAtmos VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           chmod +x installer/macos/build-pkg.sh installer/macos/scripts/postinstall
@@ -135,4 +146,4 @@ jobs:
           find . -type f \( -name "*.exe" -o -name "*.pkg" -o -name "*.zip" \) -exec cp {} . \;
           sha256sum *.exe *.pkg *.zip > SHA256SUMS.txt
           gh release create "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" --title "EPINOX ATMOS ${GITHUB_REF_NAME}" \
-            --notes "Instrumento EPINOX ATMOS: instaladores para Windows (VST3) e Mac (VST3 + AU). Veja o CHANGELOG.md." *.exe *.pkg *.zip SHA256SUMS.txt
+            --notes "Instrumento EPINOX ATMOS: instaladores para Windows (VST3 + CLAP) e Mac (VST3 + AU + CLAP). Veja o CHANGELOG.md." *.exe *.pkg *.zip SHA256SUMS.txt

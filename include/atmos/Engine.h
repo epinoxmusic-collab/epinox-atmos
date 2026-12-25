@@ -81,7 +81,7 @@ struct GlobalMods {
 
 // fontes globais da matriz (indices de kModSources)
 enum ModSrc : int { msEnv1 = 0, msEnv2, msLfo1, msLfo2, msEvolution, msMotion, msRandom, msVelocity, msAftertouch, msModWheel, msKey,
-                    msMDepth, msMEvolution, msMEmotion, msMDensity, msMMotion, msMSpace, msParticle, msTension };
+                    msMDepth, msMEvolution, msMEmotion, msMDensity, msMMotion, msMSpace, msParticle, msTension, msPressure, msSlide };
 enum ModDst : int { mdVolume = 0, mdVolA, mdVolB, mdVolC, mdVolD, mdPan, mdPitch, mdCutoff, mdReso, mdHarmonic, mdNoise, mdXfade, mdWidth,
                     mdDrive, mdChorus, mdDelayMix, mdDelayFb, mdReverbMix, mdEvoAmount, mdMotionAmount, mdGlobalCutoff,
                     mdWtPos, mdGrainSize, mdGrainDensity, mdGrainPos, mdParticleMix, mdSpectralMorph, mdTensionAmount };
@@ -133,6 +133,9 @@ struct Voice {
     std::array<LayerVoice, kNumLayers> layer;
     float srcEnv1 = 0, srcEnv2 = 0;
     uint32_t seed = 1;
+    // v1.1: expressao por nota (MPE, aftertouch polifonico, CC74)
+    int chan = 0;
+    float mpeBend = 0.0f, pressure = 0.0f, slide = 0.0f;
 };
 
 class Engine {
@@ -175,7 +178,8 @@ public:
         volSm.setTime(0.05f, sr);
         fxFade = {0, 0, 0, 0, 0, 0};
         particle.reset();
-        bend = 0.0f; modWheel = 0.0f; aftertouch = 0.0f;
+        bend = 0.0f; modWheel = 0.0f; aftertouch = 0.0f; globalSlide = 0.0f;
+        chanBend.fill(0.0f); chanPressure.fill(0.0f); chanSlide.fill(0.0f);
         lastNoteHz = 0.0f;
         noteCounter = 0;
         eqKey = -1.0e9f;
@@ -213,6 +217,9 @@ public:
     int activeGrains() const { return vis.grains.load(std::memory_order_relaxed); }
     float spectralBand(int k) const { return spectral[0].bandsOut[size_t(clampv(k, 0, 63))].load(std::memory_order_relaxed); }
     int spectralLatency() const { return spectral[0].latency(); }
+    // latencia que o plugin declara: so com SPECTRAL ALIGN ligado (o som direto espera o espectral)
+    static int spectralFftSize(int quality) { return quality <= 0 ? 1024 : (quality == 1 ? 2048 : 4096); }
+    int latencySamples() const { return params.b(P::spAlign) ? spectralFftSize(quality()) : 0; }
 
     void requestPanic() { panicReq.store(true); }
     void requestStop() { stopReq.store(true); }
@@ -267,6 +274,9 @@ private:
     int physicalHeld = 0;
     bool sustainPedal = false, holdWasOn = false;
     float bend = 0.0f, modWheel = 0.0f, aftertouch = 0.0f, lastNoteHz = 0.0f;
+    float globalSlide = 0.0f;                                         // CC74 fora do MPE
+    std::array<float, 16> chanBend{}, chanPressure{}, chanSlide{};    // MPE: valores de cada canal-membro
+    int nextChan = 0;                                                 // canal da nota que esta comecando
 
     std::array<Lfo, 2> lfo;
     float lfoVal[2] = {0, 0};
@@ -324,27 +334,49 @@ private:
     float corr = 1.0f;
 
     // ================================================================ MIDI e vozes
+    bool mpe() const { return params.b(P::mpeOn); }
     void handleMidi(const MidiEvent& e) {
         const int type = e.status & 0xF0;
-        // DUCKING por MIDI: notas no canal 16 so disparam o ducking (nao tocam)
-        if (params.b(P::mfOn) && params.i(P::mfDuckMode) == 1 && (e.status & 0x0F) == 15 && (type == 0x90 || type == 0x80)) {
+        const int ch = e.status & 0x0F;
+        const bool member = mpe() && ch != 0;   // MPE: canal 1 = mestre, 2-16 = uma nota por canal
+        // DUCKING por MIDI: notas no canal 16 so disparam o ducking (nao tocam). Com MPE ligado o canal 16 e de notas.
+        if (!mpe() && params.b(P::mfOn) && params.i(P::mfDuckMode) == 1 && ch == 15 && (type == 0x90 || type == 0x80)) {
             if (type == 0x90 && e.d2 > 0) duckTrigger = true;
             return;
         }
-        if (type == 0x90 && e.d2 > 0) noteOn(e.d1 & 127, float(e.d2) / 127.0f);
-        else if (type == 0x80 || (type == 0x90 && e.d2 == 0)) noteOff(e.d1 & 127);
+        if (type == 0x90 && e.d2 > 0) { nextChan = ch; noteOn(e.d1 & 127, float(e.d2) / 127.0f); }
+        else if (type == 0x80 || (type == 0x90 && e.d2 == 0)) noteOff(e.d1 & 127, ch);
         else if (type == 0xE0) {
             const int v = (int(e.d2) << 7) | int(e.d1);
-            bend = float(v - 8192) / 8192.0f;
+            const float x = float(v - 8192) / 8192.0f;
+            if (member) {
+                chanBend[size_t(ch)] = x;
+                for (auto& vo : *voices) if (vo.active && vo.chan == ch) vo.mpeBend = x;
+            } else bend = x;
         } else if (type == 0xB0) {
-            if (e.d1 == 1) modWheel = float(e.d2) / 127.0f;
+            if (e.d1 == 74) {
+                const float x = float(e.d2) / 127.0f;
+                if (member) {
+                    chanSlide[size_t(ch)] = x;
+                    for (auto& vo : *voices) if (vo.active && vo.chan == ch) vo.slide = x;
+                } else globalSlide = x;
+            } else if (e.d1 == 1) modWheel = float(e.d2) / 127.0f;
             else if (e.d1 == 64) {
                 const bool down = e.d2 >= 64;
                 if (sustainPedal && !down) releaseSustained();
                 sustainPedal = down;
             } else if (e.d1 == 120) doPanic();
             else if (e.d1 == 123) doStop();
-        } else if (type == 0xD0) aftertouch = float(e.d1) / 127.0f;
+        } else if (type == 0xD0) {
+            const float x = float(e.d1) / 127.0f;
+            if (member) {
+                chanPressure[size_t(ch)] = x;
+                for (auto& vo : *voices) if (vo.active && vo.chan == ch) vo.pressure = x;
+            } else aftertouch = x;
+        } else if (type == 0xA0) {   // aftertouch polifonico: pressao so da nota
+            const float x = float(e.d2) / 127.0f;
+            for (auto& vo : *voices) if (vo.active && vo.note == (e.d1 & 127) && (!mpe() || vo.chan == ch)) vo.pressure = x;
+        }
     }
 
     int voiceMode() const { return params.i(P::vMode); }
@@ -358,7 +390,7 @@ private:
         if (voiceMode() != 0) { monoNoteOn(note, vel); return; }
         // POLY: a mesma nota tocada de novo reaproveita a voz (sem empilhar)
         for (auto& v : *voices)
-            if (v.active && !v.killing && v.note == note) { startVoice(v, note, vel, true); return; }
+            if (v.active && !v.killing && v.note == note && (!mpe() || v.chan == nextChan)) { startVoice(v, note, vel, true); return; }
         Voice* slot = nullptr;
         if (activeVoices() >= voiceLimit()) stealOne();
         for (auto& v : *voices) if (!v.active) { slot = &v; break; }
@@ -405,7 +437,7 @@ private:
         noteStackN = w;
     }
 
-    void noteOff(int note) {
+    void noteOff(int note, int ch = -1) {
         if (heldKeys[size_t(note)]) { heldKeys[size_t(note)] = false; --physicalHeld; }
         if (params.b(P::vHold)) return;   // DRONE HOLD: continua soando
         if (voiceMode() != 0) {
@@ -423,7 +455,7 @@ private:
             return;
         }
         for (auto& v : *voices)
-            if (v.active && v.gate && v.note == note && !v.killing) {
+            if (v.active && v.gate && v.note == note && !v.killing && (ch < 0 || !mpe() || v.chan == ch)) {
                 if (sustainPedal) v.sustained = true;
                 else releaseVoice(v);
             }
@@ -582,6 +614,11 @@ private:
         v.note = note;
         v.vel = vel;
         v.age = ++ageCounter;
+        v.chan = nextChan;
+        const bool memberNote = mpe() && nextChan != 0;
+        v.mpeBend = memberNote ? chanBend[size_t(nextChan)] : 0.0f;
+        v.pressure = memberNote ? chanPressure[size_t(nextChan)] : 0.0f;
+        v.slide = memberNote ? chanSlide[size_t(nextChan)] : 0.0f;
         v.pitchTarget = tonalPitch(note);
         const bool glide = voiceMode() != 0 && params[P::vGlide] > 0.0005f && (wasActive || lastNoteHz > 0.0f);
         v.pitch = glide ? (wasActive ? prevPitch : 12.0f * std::log2(std::max(lastNoteHz, 1.0f) / 440.0f) + 69.0f) : v.pitchTarget;
@@ -658,6 +695,10 @@ private:
             case msEvolution:
                 if (v && params.i(P::evoTrig) == etPerNote) return params.b(P::evoOn) ? v->evo.value * params[P::evoAmount] : 0.0f;
                 return srcGlobal[size_t(msEvolution)];
+            case msPressure:   // MPE: pressao do canal da nota; sem MPE: aftertouch polifonico ou, se nao houver, o do canal
+                if (!v) return aftertouch;
+                return mpe() ? v->pressure : std::max(v->pressure, aftertouch);
+            case msSlide: return (v && mpe()) ? v->slide : globalSlide;
             default: return srcGlobal[size_t(clampv(src, 0, kNumModSources - 1))];
             case msParticle: return clampv(particle.level * 6.0f, 0.0f, 1.0f);
         }
@@ -840,7 +881,7 @@ private:
         pc.maxGrains = qualityGrains(quality()) * 2;
         // SPECTRAL MORPH (tamanho da FFT pela qualidade)
         {
-            const int fftN = quality() == 0 ? 1024 : (quality() == 1 ? 2048 : 4096);
+            const int fftN = spectralFftSize(quality());
             spectral[0].setSize(fftN);
             spectral[1].setSize(fftN);
             spc.morph = clampv(params[P::spMorph] + modSum(mdSpectralMorph, nv), 0.0f, 1.0f);
@@ -913,7 +954,7 @@ private:
             v.swell = std::min(1.0f, v.swell + dt / tSwell * mp.swell * 0.6f);
         } else v.swell = 1.0f;
         const float vibrato = gm.vibratoCents > 0.0f ? gm.vibratoCents * std::sin(float(std::fmod(clock * 4.7, 1.0)) * kTwoPiF) : 0.0f;
-        const float pitchMod = 12.0f * modSum(mdPitch, &v) + bend * float(params.i(P::vBend)) + params[P::msTune] / 100.0f + vibrato / 100.0f;
+        const float pitchMod = 12.0f * modSum(mdPitch, &v) + bend * float(params.i(P::vBend)) + v.mpeBend * float(params.i(P::mpeRange)) + params[P::msTune] / 100.0f + vibrato / 100.0f;
         const float cutMod = modSum(mdCutoff, &v), resMod = modSum(mdReso, &v), harmMod = modSum(mdHarmonic, &v);
         const float panMod = modSum(mdPan, &v);
         const float volAll = 24.0f * modSum(mdVolume, &v), noiseMod = 24.0f * modSum(mdNoise, &v);
@@ -1154,14 +1195,21 @@ private:
             }
         }
         // SPECTRAL MORPH (principal e envio)
+        const bool align = params.b(P::spAlign);
         if (fxFade[5] > 0.0f) {
             SpectralControls c = spc;
             c.morph *= fxFade[5];
-            spectral[0].process(bl, br, m, c);
-            spectral[1].process(sl, sr2, m, c);
-        } else if (spectralWasOn) {
-            spectral[0].reset();
-            spectral[1].reset();
+            spectral[0].process(bl, br, m, c, align);
+            spectral[1].process(sl, sr2, m, c, align);
+        } else {
+            if (spectralWasOn) {
+                spectral[0].reset(align);
+                spectral[1].reset(align);
+            }
+            if (align) {
+                spectral[0].delayOnly(bl, br, m);
+                spectral[1].delayOnly(sl, sr2, m);
+            }
         }
         spectralWasOn = fxFade[5] > 0.0f;
 

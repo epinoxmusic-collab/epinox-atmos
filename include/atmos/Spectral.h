@@ -64,16 +64,17 @@ public:
         for (int i = 0; i < N; ++i) window[size_t(i)] = 0.5f - 0.5f * std::cos(kTwoPiF * float(i) / float(N));
         reset();
     }
-    void reset() {
+    // keepInput: mantem o atraso do som direto (SPECTRAL ALIGN), para nao abrir um buraco ao ligar/desligar
+    void reset(bool keepInput = false) {
         for (auto& c : ch) {
-            std::fill(c.in.begin(), c.in.end(), 0.0f);
+            if (!keepInput) std::fill(c.in.begin(), c.in.end(), 0.0f);
             std::fill(c.out.begin(), c.out.end(), 0.0f);
             std::fill(c.prevPhase.begin(), c.prevPhase.end(), 0.0f);
             std::fill(c.synthPhase.begin(), c.synthPhase.end(), 0.0f);
             std::fill(c.blurMag.begin(), c.blurMag.end(), 0.0f);
             std::fill(c.frozenMag.begin(), c.frozenMag.end(), 0.0f);
-            c.inPos = 0;
-            c.outPos = 0;
+            if (!keepInput) c.inPos = 0;
+            c.outPos = c.inPos;
             c.hopCount = 0;
             c.wasFrozen = false;
         }
@@ -82,14 +83,16 @@ public:
     int latency() const { return N; }
     int size() const { return N; }
 
-    // processa no lugar: out = seco * (1 - morph) + espectral * morph (o espectral chega N amostras depois)
-    void process(float* l, float* r, int n, const SpectralControls& c) {
+    // processa no lugar: out = seco * (1 - morph) + espectral * morph (o espectral chega N amostras depois).
+    // align: o seco tambem chega N amostras depois (fica alinhado com o espectral; o plugin declara a latencia).
+    void process(float* l, float* r, int n, const SpectralControls& c, bool align = false) {
         float* io[2] = {l, r};
         for (int k = 0; k < 2; ++k) {
             auto& s = ch[size_t(k)];
             for (int i = 0; i < n; ++i) {
-                const float x = io[k][i];
-                s.in[size_t(s.inPos)] = x;
+                const float in = io[k][i];
+                const float x = align ? s.in[size_t(s.inPos)] : in;   // o anel guarda as ultimas N amostras
+                s.in[size_t(s.inPos)] = in;
                 s.inPos = (s.inPos + 1) % N;
                 const float wet = s.out[size_t(s.outPos)];
                 s.out[size_t(s.outPos)] = 0.0f;
@@ -100,6 +103,22 @@ public:
                     frame(s, c, k);
                 }
             }
+        }
+    }
+
+    // so o atraso de N amostras (SPECTRAL ALIGN com o SPECTRAL desligado: a latencia nao muda)
+    void delayOnly(float* l, float* r, int n) {
+        float* io[2] = {l, r};
+        for (int k = 0; k < 2; ++k) {
+            auto& s = ch[size_t(k)];
+            for (int i = 0; i < n; ++i) {
+                const float d = s.in[size_t(s.inPos)];
+                s.in[size_t(s.inPos)] = io[k][i];
+                s.inPos = (s.inPos + 1) % N;
+                io[k][i] = d;
+            }
+            s.outPos = s.inPos;
+            s.hopCount = 0;
         }
     }
 

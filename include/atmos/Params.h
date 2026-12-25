@@ -51,8 +51,9 @@ inline constexpr const char* kEvoTrig = "Continuous|Per Note|Transport Sync";
 inline constexpr const char* kMotionBars = "1 Bar|2 Bars|4 Bars|8 Bars|16 Bars|32 Bars";
 inline constexpr const char* kModSources =
     "ENV 1|ENV 2|LFO 1|LFO 2|Evolution|Motion|Random Smooth|Velocity|Aftertouch|Mod Wheel|Key Tracking|"
-    "Macro Depth|Macro Evolution|Macro Emotion|Macro Density|Macro Motion|Macro Space|Particle Engine|Tension";
-inline constexpr int kNumModSources = 19;
+    "Macro Depth|Macro Evolution|Macro Emotion|Macro Density|Macro Motion|Macro Space|Particle Engine|Tension|"
+    "Note Pressure|Slide (CC74)";
+inline constexpr int kNumModSources = 21;
 inline constexpr const char* kModDests =
     "Layer Volume|Layer A Volume|Layer B Volume|Layer C Volume|Layer D Volume|Layer Pan|Oscillator Pitch|Filter Cutoff|"
     "Resonance|Harmonic Content|Noise Amount|Layer Crossfade|Stereo Width|Drive|Chorus Mix|Delay Mix|Delay Feedback|"
@@ -110,6 +111,8 @@ enum : int {
     // v0.4: MIX FIT + DUCKING, LFO por voz
     mfOn, mfBackground, mfLowClean, mfPresence, mfDistance, mfAir, mfDuck, mfDuckMode, mfDuckRate, mfAttack, mfRelease, mfDuckBand,
     l1Voice, l2Voice,
+    // v1.1: MORPH A/B, MPE, alinhamento do SPECTRAL
+    abMorphOn, abMorph, mpeOn, mpeRange, spAlign,
     numGlobal
 };
 }  // namespace P
@@ -224,6 +227,8 @@ inline constexpr std::array<ParamSpec, P::numGlobal> kGlobalSpecs{{
     F("mf_attack", "Ducking Attack", 0.1f, 100, 5, 10, "ms"), F("mf_release", "Ducking Release", 10, 1000, 220, 200, "ms"),
     C("mf_duckband", "Ducking Band", kDuckBands, 3, 0),
     B("l1_voice", "LFO 1 Per Voice", 0), B("l2_voice", "LFO 2 Per Voice", 0),
+    B("ab_morph_on", "A/B Morph On", 0), F("ab_morph", "A/B Morph", 0, 1, 0, 0, "%"),
+    B("mpe_on", "MPE", 0), I("mpe_range", "MPE Bend Range", 1, 96, 48, "st"), B("sp_align", "Spectral Align", 0),
 }};
 
 // tabela de uma camada (o ID real leva o prefixo "a_", "b_", "c_", "d_")
@@ -317,6 +322,27 @@ inline float clampToSpec(int i, float x) {
     if (x > s.max) x = s.max;
     if (s.type != PType::Float) x = std::round(x);
     return x;
+}
+
+// MORPH A/B: mistura dois conjuntos de valores. Float: linear (ou em escala log quando o knob e log, ex. corte),
+// Int: arredondado, Choice/Bool: troca no meio. Os proprios controles do morph nao sao misturados.
+inline float morphValue(int i, float a, float b, float t) {
+    const auto& s = spec(i);
+    if (t <= 0.0f) return a;
+    if (t >= 1.0f) return b;
+    switch (s.type) {
+        case PType::Float:
+            if (s.skewCentre > 0.0f && s.min > 0.0f && s.max / s.min >= 10.0f && a > 0.0f && b > 0.0f)
+                return std::exp(std::log(a) + (std::log(b) - std::log(a)) * t);
+            return a + (b - a) * t;
+        case PType::Int: return std::round(a + (b - a) * t);
+        default: return t < 0.5f ? a : b;
+    }
+}
+inline void morphParams(const ParamValues& a, const ParamValues& b, float t, ParamValues& out) {
+    for (int i = 0; i < kNumParams; ++i) out[i] = morphValue(i, a[i], b[i], t);
+    out[P::abMorphOn] = a[P::abMorphOn];
+    out[P::abMorph] = a[P::abMorph];
 }
 
 }  // namespace atmos

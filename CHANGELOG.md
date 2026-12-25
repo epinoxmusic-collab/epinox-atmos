@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.0 — 2026-12-25
+Melhorias de som, fluxo de trabalho e distribuição do **EPINOX ATMOS**. Build e instalador para Windows e Mac. Presets e projetos da 1.0.0 abrem iguais (parâmetros novos no fim, com padrão neutro).
+
+**Som e expressão**
+- **MORPH A/B**: botão MORPH e barra no rodapé. Com ele ligado, o som passa aos poucos da configuração A para a B (0% = A, 100% = B). Knobs contínuos misturam (o corte em escala log), escolhas trocam no meio. Automatizável na DAW (`ab_morph`).
+- **MPE e aftertouch**: página VOICE → MPE (canal 1 = mestre, 2–16 = uma nota por canal) com MPE BEND RANGE (1–96 st, padrão 48). Cada nota tem o seu pitch bend, a sua pressão e o seu slide (CC74). Duas fontes novas na matriz: **Note Pressure** (MPE, aftertouch polifônico ou, sem eles, o do canal) e **Slide (CC74)**. Com MPE ligado, o canal 16 toca notas (o DUCKING por MIDI no canal 16 fica para quando o MPE está desligado).
+- **SPECTRAL ALIGN** (página ADV): o som direto espera a FFT e fica alinhado com a parte espectral. O plugin declara a latência ao host (1024/2048/4096 amostras conforme a qualidade). Desligado (padrão), latência 0 como antes.
+- **Gravar a atmosfera (REC)**: na página LAYER (motores GRANULAR e SAMPLE), REC grava a saída do plugin (2 a 30 s, começa quando o som começa), normaliza para -1 dBFS, salva em `Presets/Resample/EPINOX-ATMOS-Resample-<data>.wav` e usa como fonte da camada (vira GRANULAR).
+- **WAVETABLE EDITOR**: botão EDIT na página LAYER (WAVETABLE). Desenhe os quadros com o mouse; + FRAME, - FRAME, SINE, SMOOTH, NORMALIZE, MORPH (preenche os quadros do meio). SAVE grava em `Presets/Wavetables/` e usa na camada (fica salvo no projeto).
+
+**Fluxo de trabalho**
+- **PRESET BROWSER** (clique no nome do preset): busca por nome, família, categoria ou tag; filtros por família, categoria, tag, favoritos, 3 estrelas ou mais e presets do usuário; estrelas (1–5), tags suas e uma nota por preset (guardadas em `Presets/preset-meta.xml`). Os presets de fábrica já vêm com tags (dark, bright, techno, ducking, tension, spectral, particles, granular, wavetable, mpe, signature...).
+- **RANDOM por seção** (página GEN): LAYERS, MOD, ENV, FX, MOTION, MACROS, ADVANCED. Só as seções marcadas mudam; as outras ficam travadas. AMOUNT de pouco até tudo novo. Limites de segurança e nível ajustado para -20 dBFS; UNDO volta.
+- **Arrastar modulação**: arraste ENV 1, ENV 2, LFO 1 ou LFO 2 até um knob (corte, ressonância, harmônico, volume, pan, afinação, posição da tabela, grãos, ruído, DRIVE, CHORUS, DELAY, REVERB, EVOLUTION, MOTION, filtro global, largura, PARTICLE, SPECTRAL, TENSION). Usa o primeiro slot livre da matriz com 30%; não duplica.
+- **Tamanho da janela**: botão no topo (60% a 150%), lembrado em todos os projetos.
+
+**Distribuição e marca EPINOX**
+- **Formato CLAP** (clap-juce-extensions, versão fixa): Windows `C:\Program Files\Common Files\CLAP`, Mac `/Library/Audio/Plug-Ins/CLAP`. O instalador do Windows deixa escolher VST3 e/ou CLAP; o do Mac tem VST3, AU e CLAP.
+- **Instaladores com a marca EPINOX**: tela de boas-vindas com o logo original, ATMOS, "Feel the Invisible" e EPINOX MUSIC (Windows e Mac). Os links das suas redes não entraram porque não foram informados.
+- **20 presets EPINOX Signature** para usar ao vivo (intro, breakdown, risers de 8 e 16 compassos, drop, afterhours, transição, ducking no kick, pressão MPE, slide...). Total: **176 presets**, todos entre -20,8 e -19,8 dBFS.
+
+**Testes**: núcleo (MPE, pressão por nota, slide, ALIGN, MORPH, RANDOM por seção, todos os presets); validador do plugin com 140 verificações (MORPH igual ao núcleo, latência declarada, MPE, REC grava e carrega, editor de wavetable grava e lê, RANDOM na thread, estrelas/tags/notas, busca por tag, arrastar modulação, todas as páginas sem sobreposição); verificação do CLAP abrindo o arquivo como uma DAW e tocando um acorde (-19,5 dBFS).
+
+**Não testado**: no Ableton e em outras DAWs, no Windows e no Mac de verdade (só no CI); o CLAP no Bitwig/Reaper (só no verificador próprio, sem clap-validator); MPE com controlador físico (Seaboard, Linnstrument, Push 3); arrastar a modulação com o mouse dentro de uma DAW; a compensação de latência do SPECTRAL ALIGN numa DAW; a tela dos instaladores no Windows e no Mac (as imagens foram geradas e conferidas aqui); audição dos presets novos.
+
 ## 1.0.0 — 2026-12-25
 Versão completa do **EPINOX ATMOS**: tudo o que estava planejado para a v0.2, v0.3, v0.4 e v1.0, entregue de uma vez. Build e instalador para Windows e Mac.
 Os presets e projetos da v0.1.0 continuam abrindo (IDs dos parâmetros não mudaram; os novos têm padrão neutro).

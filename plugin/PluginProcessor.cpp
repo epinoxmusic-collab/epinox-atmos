@@ -78,8 +78,10 @@ AtmosProcessor::AtmosProcessor()
     abState[0] = snapshotState();
     abState[1] = snapshotState();
     committed = takeSnapshot();
+    refreshMorphOther();
+    loadMeta();
     cleanup.owner = this;
-    cleanup.startTimer(1000);
+    cleanup.startTimer(250);
 }
 
 AtmosProcessor::~AtmosProcessor() {
@@ -105,6 +107,12 @@ void AtmosProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         engine.setUserSample(l, userSamples[size_t(l)].get());
         engine.setUserWavetable(l, userTables[size_t(l)].get());
     }
+    // GRAVAR A ATMOSFERA: ate 30 s (reservado aqui, nunca na thread de audio)
+    recState.store(0);
+    recRate = sampleRate;
+    const size_t recMax = size_t(30.0 * sampleRate) + 16;
+    if (recL.size() < recMax) { recL.assign(recMax, 0.0f); recR.assign(recMax, 0.0f); }
+    updateLatency();
 }
 
 void AtmosProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
@@ -147,6 +155,15 @@ void AtmosProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     }
     midi.clear();
     for (int i = 0; i < kNumParams; ++i) engine.params[i] = raw[size_t(i)]->load(std::memory_order_relaxed);   // inclui o que o MIDI LEARN mudou
+    // MORPH A/B: o som e a mistura do slot ativo (valores ao vivo) com o outro slot
+    if (engine.params.b(P::abMorphOn)) {
+        const ParamValues live = engine.params;
+        ParamValues other;
+        const auto& o = morphOther[size_t(morphOtherIdx.load(std::memory_order_acquire))];
+        for (int i = 0; i < kNumParams; ++i) other[i] = o[size_t(i)];
+        if (activeAB == 0) morphParams(live, other, live[P::abMorph], engine.params);
+        else morphParams(other, live, live[P::abMorph], engine.params);
+    }
 
     Transport tr;
     if (auto* ph = getPlayHead())
@@ -171,6 +188,7 @@ void AtmosProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
             for (int k = ei; k < ej; ++k) midiEvents[size_t(k)].pos -= done;
             engine.process(l + done, tmp, m, midiEvents.data() + ei, ej - ei, tr, scL ? scL + done : nullptr, scR ? scR + done : nullptr);
             for (int k = 0; k < m; ++k) l[done + k] = 0.5f * (l[done + k] + tmp[k]);
+            record(l + done, l + done, m);
             ei = ej;
             done += m;
             tr.ppq += double(m) / getSampleRate() * tr.bpm / 60.0;
@@ -179,11 +197,35 @@ void AtmosProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     }
     engine.process(l, r, n, midiEvents.data(), int(midiEvents.size()), tr, scL, scR);
     for (int c = 2; c < buffer.getNumChannels(); ++c) buffer.clear(c, 0, n);
+    record(l, r, n);
     // CPU: tempo de processamento / duracao do bloco (medido de verdade, suavizado)
     const double used = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - t0);
     const double avail = double(n) / std::max(1.0, getSampleRate());
     const float load = float(used / std::max(1.0e-9, avail));
     cpu.store(cpu.load(std::memory_order_relaxed) * 0.95f + load * 0.05f, std::memory_order_relaxed);
+}
+
+// GRAVAR A ATMOSFERA (thread de audio: so copia para o buffer reservado)
+void AtmosProcessor::record(const float* l, const float* r, int n) {
+    int st = recState.load(std::memory_order_relaxed);
+    if (st != 1 && st != 2) return;
+    int i = 0;
+    if (st == 1) {   // espera o som comecar (sem silencio no inicio da amostra)
+        while (i < n && std::abs(l[i]) < 1.0e-4f && std::abs(r[i]) < 1.0e-4f) ++i;
+        if (i == n) return;
+        recPos.store(0);
+        recState.store(2);
+    }
+    int pos = recPos.load(std::memory_order_relaxed);
+    const int room = std::min(recTarget, int(recL.size())) - pos;
+    const int m = std::min(n - i, room);
+    if (m > 0) {
+        std::copy(l + i, l + i + m, recL.begin() + pos);
+        std::copy(r + i, r + i + m, recR.begin() + pos);
+        pos += m;
+        recPos.store(pos);
+    }
+    if (pos >= std::min(recTarget, int(recL.size()))) recState.store(3);
 }
 
 void AtmosProcessor::setParamPlain(int index, float plain) {
@@ -333,6 +375,8 @@ void AtmosProcessor::setStateInformation(const void* data, int sizeInBytes) {
     abState[size_t(activeAB)] = snapshotState();
     const auto other = st.getChildWithName("AB_OTHER");
     abState[size_t(1 - activeAB)] = other.isValid() && other.getNumChildren() > 0 ? other.getChild(0).createCopy() : snapshotState();
+    refreshMorphOther();
+    updateLatency();
 }
 
 // ------------------------------------------------------------------ presets
@@ -441,6 +485,7 @@ void AtmosProcessor::switchAB(int slot) {
     abState[size_t(activeAB)] = snapshotState();
     activeAB = slot;
     applyState(abState[size_t(slot)], true);
+    refreshMorphOther();
 }
 void AtmosProcessor::copyAB(int from, int to) {
     from = juce::jlimit(0, 1, from);
@@ -449,9 +494,26 @@ void AtmosProcessor::copyAB(int from, int to) {
     if (from == activeAB) abState[size_t(from)] = snapshotState();
     abState[size_t(to)] = abState[size_t(from)].createCopy();
     if (to == activeAB) applyState(abState[size_t(to)], true);
+    refreshMorphOther();
 }
 void AtmosProcessor::resetAB() {
     abState[size_t(1 - activeAB)] = snapshotState();
+    refreshMorphOther();
+}
+
+void AtmosProcessor::refreshMorphOther() {
+    const auto& st = abState[size_t(1 - activeAB)];
+    const int w = 1 - morphOtherIdx.load();
+    ParamValues def;
+    auto& dst = morphOther[size_t(w)];
+    for (int i = 0; i < kNumParams; ++i) dst[size_t(i)] = def[i];
+    for (int c = 0; c < st.getNumChildren(); ++c) {
+        const auto ch = st.getChild(c);
+        if (!ch.hasType("PARAM")) continue;
+        const int idx = findParam(ch.getProperty("id").toString().toStdString());
+        if (idx >= 0) dst[size_t(idx)] = clampToSpec(idx, float(ch.getProperty("value")));
+    }
+    morphOtherIdx.store(w, std::memory_order_release);
 }
 
 // ------------------------------------------------------------------ amostras e tabelas do usuario
@@ -463,6 +525,7 @@ void AtmosProcessor::retire(std::unique_ptr<Wavetable> t) {
 }
 void AtmosProcessor::Cleanup::timerCallback() {
     // so libera depois de 2 s: o audio ja trocou para o ponteiro novo ha muitos blocos
+    owner->updateLatency();
     const double now = juce::Time::getMillisecondCounterHiRes();
     auto& v = owner->retired;
     v.erase(std::remove_if(v.begin(), v.end(), [now](const Retired& r) { return now - r.when > 2000.0; }), v.end());
@@ -622,6 +685,7 @@ void AtmosProcessor::startGenerate() {
     const auto c = curve;
     generating.store(true);
     genReady.store(false);
+    randomizing = false;
     struct GenThread final : juce::Thread {
         std::function<void()> fn;
         GenThread() : juce::Thread("EPINOX ATMOS Generator") {}
@@ -651,10 +715,210 @@ bool AtmosProcessor::applyGenerateResult() {
     for (int i = 0; i < kNumParams; ++i) setParamPlain(i, r.params[i]);
     setCurve(r.curve);
     static const juce::StringArray cats = juce::StringArray::fromTokens(kGenCategories, "|", "");
-    presetName = "Generated " + cats[juce::jlimit(0, cats.size() - 1, gen.category)] + " " + juce::String(gen.seed);
+    if (randomizing) presetName = presetName.upToLastOccurrenceOf(" (random)", false, false) + " (random)";
+    else presetName = "Generated " + cats[juce::jlimit(0, cats.size() - 1, gen.category)] + " " + juce::String(gen.seed);
+    randomizing = false;
     userPresetPath.clear();
     generating.store(false);
     return true;
+}
+
+// ------------------------------------------------------------------ v1.1
+void AtmosProcessor::updateLatency() {
+    // SPECTRAL ALIGN: o som direto espera a FFT do SPECTRAL (o host compensa)
+    const bool align = raw[size_t(P::spAlign)]->load() > 0.5f;
+    const int q = juce::jlimit(0, 2, juce::roundToInt(raw[size_t(P::vQuality)]->load()));
+    const int lat = align ? Engine::spectralFftSize(q) : 0;
+    if (lat != getLatencySamples()) setLatencySamples(lat);
+}
+
+void AtmosProcessor::startRandomize(unsigned sections, float amount, int seed) {
+    if (generating.load() || sections == 0) return;
+    if (genThread) { genThread->stopThread(20000); genThread.reset(); }
+    ParamValues cur;
+    for (int i = 0; i < kNumParams; ++i) cur[i] = raw[size_t(i)]->load();
+    const auto c = curve;
+    generating.store(true);
+    genReady.store(false);
+    randomizing = true;
+    struct RndThread final : juce::Thread {
+        std::function<void()> fn;
+        RndThread() : juce::Thread("EPINOX ATMOS Random") {}
+        void run() override { fn(); }
+    };
+    auto t = std::make_unique<RndThread>();
+    t->fn = [this, cur, c, sections, amount, seed] {
+        auto r = atmos::randomizeSections(cur, c, sections, uint32_t(seed), amount);
+        const juce::ScopedLock sl(genLock);
+        genResult = r;
+        genReady.store(true);
+    };
+    t->startThread();
+    genThread = std::move(t);
+}
+
+void AtmosProcessor::startResample(int layer, double seconds) {
+    recLayer = juce::jlimit(0, 3, layer);
+    recTarget = juce::jlimit(1, int(recL.size()), int(seconds * recRate));
+    recPos.store(0);
+    recState.store(1);
+}
+
+bool AtmosProcessor::pollResample(juce::String& error) {
+    if (recState.load() != 3) return false;
+    const int n = std::min(recPos.load(), int(recL.size()));
+    recState.store(0);
+    if (n < 64) { error = "Nada foi gravado."; return true; }
+    juce::AudioBuffer<float> b(2, n);
+    float pk = 0.0f;
+    for (int i = 0; i < n; ++i) pk = std::max(pk, std::max(std::abs(recL[size_t(i)]), std::abs(recR[size_t(i)])));
+    const float g = pk > 1.0e-6f ? 0.89f / pk : 1.0f;   // normaliza para -1 dBFS
+    const int fade = std::min(n / 4, int(recRate * 0.01));
+    for (int i = 0; i < n; ++i) {
+        const float f = i < fade ? float(i) / float(fade) : (i > n - fade ? float(n - i) / float(fade) : 1.0f);
+        b.setSample(0, i, recL[size_t(i)] * g * f);
+        b.setSample(1, i, recR[size_t(i)] * g * f);
+    }
+    auto dir = userPresetDirectory().getChildFile("Resample");
+    dir.createDirectory();
+    const auto f = dir.getNonexistentChildFile("EPINOX-ATMOS-Resample-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S"), ".wav", false);
+    {
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
+        if (!os) { error = "Nao foi possivel gravar " + f.getFullPathName(); return true; }
+        std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.get(), recRate, 2, 24, {}, 0));
+        if (!w) { error = "Nao foi possivel gravar o WAV."; return true; }
+        os.release();
+        w->writeFromAudioSampleBuffer(b, 0, n);
+    }
+    lastResample = f;
+    if (!loadLayerSample(recLayer, f, error)) return true;
+    const int eb = layerBase(recLayer);
+    const int eng = juce::roundToInt(raw[size_t(eb + L::engine)]->load());
+    if (eng != 3 && eng != 4) setParamPlain(eb + L::engine, 3.0f);   // vira GRANULAR (graos da propria atmosfera)
+    setParamPlain(eb + L::smpSrc, 0.0f);
+    setParamPlain(eb + L::on, 1.0f);
+    return true;
+}
+
+std::vector<std::vector<float>> AtmosProcessor::wavetableFrames(int layer) const {
+    std::vector<std::vector<float>> out;
+    layer = juce::jlimit(0, 3, layer);
+    const int idx = juce::roundToInt(raw[size_t(layerBase(layer) + L::wtTable)]->load());
+    const Wavetable* t = nullptr;
+    if (idx >= kNumBuiltinTables) t = userTables[size_t(layer)].get();
+    if (!t) t = &builtinWavetables()[size_t(juce::jlimit(0, kNumBuiltinTables - 1, idx))];
+    if (!t || t->frames <= 0) return out;
+    for (int f = 0; f < t->frames; ++f) {
+        const float* d = t->table(f, 0);
+        out.emplace_back(d, d + Wavetable::kSize);
+    }
+    return out;
+}
+
+bool AtmosProcessor::saveEditedWavetable(int layer, const std::vector<std::vector<float>>& frames, const juce::String& name, juce::String& error) {
+    if (frames.empty()) { error = "Tabela vazia."; return false; }
+    const int nf = std::min(64, int(frames.size()));
+    juce::AudioBuffer<float> b(1, nf * Wavetable::kSize);
+    for (int f = 0; f < nf; ++f)
+        for (int i = 0; i < Wavetable::kSize; ++i) b.setSample(0, f * Wavetable::kSize + i, i < int(frames[size_t(f)].size()) ? frames[size_t(f)][size_t(i)] : 0.0f);
+    auto dir = userPresetDirectory().getChildFile("Wavetables");
+    dir.createDirectory();
+    const auto safe = juce::File::createLegalFileName(name.isEmpty() ? juce::String("EPINOX Table") : name);
+    const auto f = dir.getChildFile(safe + ".wav");
+    f.deleteFile();
+    {
+        juce::WavAudioFormat fmt;
+        std::unique_ptr<juce::OutputStream> os(f.createOutputStream());
+        if (!os) { error = "Nao foi possivel gravar " + f.getFullPathName(); return false; }
+        std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.get(), 44100.0, 1, 32, {}, 0));
+        if (!w) { error = "Nao foi possivel gravar o WAV."; return false; }
+        os.release();
+        w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+    }
+    return loadLayerWavetable(layer, f, error);
+}
+
+// ---------------- metadados dos presets
+void AtmosProcessor::loadMeta() {
+    const auto f = userPresetDirectory().getChildFile("preset-meta.xml");
+    if (auto xml = juce::XmlDocument::parse(f)) {
+        auto t = juce::ValueTree::fromXml(*xml);
+        if (t.hasType("PRESETMETA")) meta = t;
+    }
+    uiScaleValue = juce::jlimit(0.5f, 1.5f, float(meta.getProperty("uiScale", 0.85f)));
+}
+void AtmosProcessor::saveMeta() const {
+    userPresetDirectory().createDirectory();
+    if (auto xml = meta.createXml()) xml->writeTo(userPresetDirectory().getChildFile("preset-meta.xml"));
+}
+juce::ValueTree AtmosProcessor::metaFor(const juce::String& name, bool create) {
+    for (int i = 0; i < meta.getNumChildren(); ++i)
+        if (meta.getChild(i).getProperty("name").toString() == name) return meta.getChild(i);
+    if (!create) return {};
+    juce::ValueTree t("P");
+    t.setProperty("name", name, nullptr);
+    meta.appendChild(t, nullptr);
+    return t;
+}
+int AtmosProcessor::presetStars(const juce::String& name) const {
+    auto t = const_cast<AtmosProcessor*>(this)->metaFor(name, false);
+    return t.isValid() ? juce::jlimit(0, 5, int(t.getProperty("stars", 0))) : 0;
+}
+void AtmosProcessor::setPresetStars(const juce::String& name, int stars) {
+    metaFor(name, true).setProperty("stars", juce::jlimit(0, 5, stars), nullptr);
+    saveMeta();
+}
+juce::StringArray AtmosProcessor::userTags(const juce::String& name) const {
+    auto t = const_cast<AtmosProcessor*>(this)->metaFor(name, false);
+    if (!t.isValid()) return {};
+    juce::StringArray a = juce::StringArray::fromTokens(t.getProperty("tags", "").toString(), ",", "");
+    a.trim();
+    a.removeEmptyStrings();
+    return a;
+}
+juce::StringArray AtmosProcessor::presetTags(const juce::String& name) const {
+    juce::StringArray a;
+    for (int i = 0; i < kNumFactoryPresets; ++i)
+        if (name == kFactoryPresets[i].name) a = juce::StringArray::fromTokens(kFactoryPresets[i].tags, ",", "");
+    a.addArray(userTags(name));
+    a.trim();
+    a.removeEmptyStrings();
+    a.removeDuplicates(true);
+    return a;
+}
+void AtmosProcessor::setUserTags(const juce::String& name, const juce::StringArray& tags) {
+    juce::StringArray a = tags;
+    a.trim();
+    a.removeEmptyStrings();
+    a.removeDuplicates(true);
+    metaFor(name, true).setProperty("tags", a.joinIntoString(","), nullptr);
+    saveMeta();
+}
+juce::String AtmosProcessor::presetNote(const juce::String& name) const {
+    auto t = const_cast<AtmosProcessor*>(this)->metaFor(name, false);
+    return t.isValid() ? t.getProperty("note", "").toString() : juce::String();
+}
+void AtmosProcessor::setPresetNote(const juce::String& name, const juce::String& note) {
+    metaFor(name, true).setProperty("note", note, nullptr);
+    saveMeta();
+}
+juce::StringArray AtmosProcessor::allTags() const {
+    juce::StringArray a;
+    for (int i = 0; i < kNumFactoryPresets; ++i) a.addArray(juce::StringArray::fromTokens(kFactoryPresets[i].tags, ",", ""));
+    for (int i = 0; i < meta.getNumChildren(); ++i) a.addArray(juce::StringArray::fromTokens(meta.getChild(i).getProperty("tags", "").toString(), ",", ""));
+    a.trim();
+    a.removeEmptyStrings();
+    a.removeDuplicates(true);
+    a.sortNatural();
+    return a;
+}
+void AtmosProcessor::setUiScale(float sc) {
+    sc = juce::jlimit(0.5f, 1.5f, sc);
+    if (std::abs(sc - uiScaleValue) < 1.0e-4f && meta.hasProperty("uiScale")) return;
+    uiScaleValue = sc;
+    meta.setProperty("uiScale", uiScaleValue, nullptr);
+    saveMeta();
 }
 
 juce::AudioProcessorEditor* AtmosProcessor::createEditor() { return new AtmosEditor(*this); }

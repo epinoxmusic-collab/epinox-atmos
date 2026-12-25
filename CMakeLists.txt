@@ -7,7 +7,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "macOS minimo" FORCE)
 endif()
 
-project(EpinoxAtmos VERSION 1.0.0 LANGUAGES C CXX)
+project(EpinoxAtmos VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,6 +17,7 @@ if(MSVC)
 endif()
 
 option(ATMOS_BUILD_PLUGIN "Compila o plugin (baixa o JUCE)" ON)
+option(ATMOS_BUILD_CLAP "Compila tambem o formato CLAP (baixa o clap-juce-extensions)" ON)
 
 # ---------------------------------------------------------------- nucleo DSP (sem JUCE) + testes
 add_library(atmos_core INTERFACE)
@@ -86,6 +87,24 @@ target_compile_definitions(EpinoxAtmos PUBLIC
 target_link_libraries(EpinoxAtmos
   PRIVATE atmos_core AtmosAssets juce::juce_audio_utils
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------- CLAP (clap-juce-extensions, licenca MIT, versao fixa)
+if(ATMOS_BUILD_CLAP)
+  FetchContent_Declare(clap_juce_extensions
+    GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+    GIT_TAG        b37119e4ddf7da3cc386370ae51831c6b37c0333
+    GIT_SUBMODULES_RECURSE TRUE)
+  FetchContent_MakeAvailable(clap_juce_extensions)
+  clap_juce_extensions_plugin(TARGET EpinoxAtmos
+    CLAP_ID "com.epinoxmusic.atmos"
+    CLAP_FEATURES instrument synthesizer stereo ambient)
+  # verificacao do CLAP: abre o .clap como uma DAW, toca um acorde e mede
+  add_executable(AtmosClapCheck tools/clap_check.cpp)
+  target_include_directories(AtmosClapCheck PRIVATE ${clap_juce_extensions_SOURCE_DIR}/clap-libs/clap/include)
+  if(UNIX)
+    target_link_libraries(AtmosClapCheck PRIVATE ${CMAKE_DL_LIBS})
+  endif()
+endif()
 
 # ---------------------------------------------------------------- validacao do plugin (processador + interface, host falso)
 juce_add_console_app(AtmosPluginCheck PRODUCT_NAME "AtmosPluginCheck")

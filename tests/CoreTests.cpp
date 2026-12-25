@@ -1036,6 +1036,132 @@ int main() {
         CHECK(std::string(kFactoryPresets[0].name) == "Epinox Default" && std::string(kFactoryPresets[1].name) == "Nebula Atmos", "presets iniciais");
     }
 
+    // ================================================================ v1.1
+    // ---------------- MPE: cada canal-membro tem seu pitch bend, pressao e slide
+    {
+        auto e = makeEngine();
+        pureSine(*e);
+        e->params[P::mpeOn] = 1;
+        e->params[P::mpeRange] = 12;
+        // nota A4 no canal 2, bend maximo no canal 2 -> +12 st (880 Hz); bend do canal 3 nao mexe nela
+        auto o = render(*e, 1.5, {{0.0, 0x91, 69, 100}, {0.05, 0xE2, 0x00, 0x00}, {0.1, 0xE1, 0x7F, 0x7F}});
+        const double f = zcFreq(o.l, 0.6, 1.4, SR);
+        CHECK(std::fabs(f / (440.0 * std::exp2(12.0 * (8191.0 / 8192.0) / 12.0)) - 1.0) < 0.003, "MPE: bend do canal da nota (faixa 12 st)");
+        auto e2 = makeEngine();
+        pureSine(*e2);
+        e2->params[P::mpeOn] = 1;
+        auto o2 = render(*e2, 1.5, {{0.0, 0x91, 69, 100}, {0.0, 0x92, 69, 100}, {0.1, 0xE1, 0x00, 0x48}});
+        CHECK(e2->activeVoices() == 2, "MPE: mesma nota em dois canais = duas vozes");
+        auto e3 = makeEngine();
+        pureSine(*e3);
+        e3->params[P::mpeOn] = 1;
+        auto o3 = render(*e3, 1.5, {{0.0, 0x91, 69, 100}, {0.3, 0x82, 69, 0}});
+        CHECK(rms(o3.l, 1.0, 1.4, SR) > 0.05, "MPE: note off de outro canal nao solta a nota");
+        // canal mestre (1) usa o PITCH BEND RANGE normal (2 st)
+        auto e4 = makeEngine();
+        pureSine(*e4);
+        e4->params[P::mpeOn] = 1;
+        auto o4 = render(*e4, 1.5, {{0.0, 0x91, 69, 100}, {0.1, 0xE0, 0x7F, 0x7F}});
+        CHECK(std::fabs(zcFreq(o4.l, 0.6, 1.4, SR) / (440.0 * std::exp2(2.0 * (8191.0 / 8192.0) / 12.0)) - 1.0) < 0.003, "MPE: canal mestre com o bend global");
+        // sem MPE: canal nao importa, bend global
+        auto e5 = makeEngine();
+        pureSine(*e5);
+        auto o5 = render(*e5, 1.5, {{0.0, 0x91, 69, 100}, {0.3, 0x82, 69, 0}});
+        CHECK(rms(o5.l, 1.0, 1.4, SR) < 1e-4, "sem MPE: note off solta a nota em qualquer canal");
+    }
+    // ---------------- NOTE PRESSURE (aftertouch polifonico / MPE) e SLIDE (CC74) na matriz
+    {
+        auto setup = [&](Engine& e, int src) {
+            pureSine(e);
+            e.params[P::mx1On] = 1; e.params[P::mx1Src] = float(src); e.params[P::mx1Dst] = float(mdVolume); e.params[P::mx1Amt] = -0.5f;
+        };
+        auto a = makeEngine(); setup(*a, msPressure);
+        auto oa = render(*a, 1.0, {on(0.0, 60), {0.1, 0xA0, 60, 127}});
+        auto b = makeEngine(); setup(*b, msPressure);
+        auto ob = render(*b, 1.0, {on(0.0, 60), on(0.0, 72), {0.1, 0xA0, 72, 127}});
+        const double ra = rms(oa.l, 0.5, 0.9, SR);
+        auto c = makeEngine(); setup(*c, msPressure);
+        auto oc = render(*c, 1.0, {on(0.0, 60)});
+        const double rc = rms(oc.l, 0.5, 0.9, SR);
+        CHECK(ra < rc * 0.4, "aftertouch polifonico abaixa a nota apertada");
+        CHECK(goertzel(ob.l, 0.5, 0.9, 261.63, SR) > 2.5 * goertzel(ob.l, 0.5, 0.9, 523.25, SR), "pressao so na nota apertada");
+        auto d = makeEngine(); setup(*d, msSlide);
+        d->params[P::mpeOn] = 1;
+        auto od = render(*d, 1.0, {{0.0, 0x91, 60, 100}, {0.1, 0xB1, 74, 127}});
+        CHECK(rms(od.l, 0.5, 0.9, SR) < rc * 0.4, "SLIDE (CC74) do canal da nota no MPE");
+        auto e = makeEngine(); setup(*e, msSlide);
+        auto oe = render(*e, 1.0, {on(0.0, 60), {0.1, 0xB0, 74, 127}});
+        CHECK(rms(oe.l, 0.5, 0.9, SR) < rc * 0.4, "SLIDE (CC74) global sem MPE");
+    }
+    // ---------------- SPECTRAL ALIGN: som direto atrasado pela FFT, latencia declarada
+    {
+        auto first = [&](const Out& o) { for (size_t i = 0; i < o.l.size(); ++i) if (std::fabs(o.l[i]) > 1e-6f) return long(i); return -1L; };
+        auto a = makeEngine(); pureSine(*a); a->params[P::e1A] = 0.0f;
+        auto oa = render(*a, 0.5, {on(0.0, 69)});
+        auto b = makeEngine(); pureSine(*b); b->params[P::e1A] = 0.0f; b->params[P::spAlign] = 1;
+        auto ob = render(*b, 0.5, {on(0.0, 69)});
+        CHECK(a->latencySamples() == 0 && b->latencySamples() == 2048, "latencia: 0 sem ALIGN, 2048 com ALIGN (HIGH)");
+        CHECK(std::labs(first(ob) - first(oa) - 2048) <= 16, "ALIGN atrasa o som direto em N amostras");
+        double d = 0;
+        for (size_t i = 0; i + 2048 < oa.l.size(); ++i) d = std::max(d, double(std::fabs(oa.l[i] - ob.l[i + 2048])));
+        CHECK(d < 1e-5, "ALIGN com SPECTRAL desligado: so atraso, mesmo som");
+        b->params[P::vQuality] = 2;
+        CHECK(b->latencySamples() == 4096, "latencia com ULTRA = 4096");
+        // ligado com MORPH: direto e espectral chegam juntos (energia sem buraco ao ligar)
+        auto c = makeEngine(); pureSine(*c); c->params[P::spAlign] = 1; c->params[P::spOn] = 1; c->params[P::spMorph] = 0.5f;
+        auto oc = render(*c, 2.0, {on(0.0, 69)});
+        CHECK(finite(oc) && rms(oc.l, 1.0, 1.9, SR) > 0.03, "SPECTRAL + ALIGN soa");
+    }
+    // ---------------- MORPH A/B
+    {
+        CHECK(std::fabs(morphValue(layerBase(0) + L::cutoff, 200.0f, 20000.0f, 0.5f) - 2000.0f) < 1.0f, "MORPH: corte no meio em escala log");
+        CHECK(std::fabs(morphValue(P::mDepth, 0.2f, 0.8f, 0.25f) - 0.35f) < 1e-5f, "MORPH: knob linear");
+        CHECK(morphValue(P::mode, 1.0f, 5.0f, 0.49f) == 1.0f && morphValue(P::mode, 1.0f, 5.0f, 0.5f) == 5.0f, "MORPH: escolha troca no meio");
+        CHECK(morphValue(layerBase(0) + L::unison, 1.0f, 7.0f, 0.5f) == 4.0f, "MORPH: inteiro arredondado");
+        ParamValues pa, pb, pm;
+        EvoCurveData cc;
+        applyFactoryPreset(1, pa, cc);
+        applyFactoryPreset(20, pb, cc);
+        morphParams(pa, pb, 0.0f, pm);
+        bool eqA = true;
+        for (int i = 0; i < kNumParams; ++i) eqA = eqA && pm[i] == pa[i];
+        morphParams(pa, pb, 1.0f, pm);
+        bool eqB = true;
+        for (int i = 0; i < kNumParams; ++i) if (i != P::abMorph && i != P::abMorphOn) eqB = eqB && pm[i] == pb[i];
+        CHECK(eqA && eqB, "MORPH 0 = A, 1 = B");
+        // som no meio: finito e com nivel entre os dois
+        auto e = makeEngine();
+        morphParams(pa, pb, 0.5f, e->params);
+        auto o = render(*e, 4.0, {on(0.0, 48), on(0.0, 55), on(0.0, 60), on(0.0, 63)});
+        CHECK(finite(o) && peak(o) < 1.0f && rms(o.l, 2.0, 4.0, SR) > 0.02, "MORPH no meio: som estavel");
+    }
+    // ---------------- RANDOM por secao
+    {
+        ParamValues cur;
+        EvoCurveData cc;
+        applyFactoryPreset(1, cur, cc);
+        for (unsigned sec : {unsigned(rsLayers), unsigned(rsMod), unsigned(rsEnv), unsigned(rsFx), unsigned(rsMotion), unsigned(rsMacros), unsigned(rsAdvanced)}) {
+            const GenResult r = randomizeSections(cur, cc, sec, 99, 1.0f);
+            int outside = 0, inside = 0;
+            for (int i = 0; i < kNumParams; ++i) {
+                if (r.params[i] == cur[i]) continue;
+                if (randomSectionOf(i) & sec) ++inside;
+                else if (i != P::msVolume && !(i >= P::numGlobal && (i - P::numGlobal) % L::count == L::level && (sec & rsLayers))) ++outside;
+            }
+            CHECK(outside == 0, "RANDOM so muda a secao escolhida (o resto fica travado)");
+            CHECK(inside > 0, "RANDOM muda a secao escolhida");
+            CHECK(r.levelDb > -24.0f && r.levelDb < -16.0f, "RANDOM com nivel ajustado");
+        }
+        const GenResult r1 = randomizeSections(cur, cc, rsLayers | rsFx, 5, 0.7f), r2 = randomizeSections(cur, cc, rsLayers | rsFx, 5, 0.7f);
+        bool same = true;
+        for (int i = 0; i < kNumParams; ++i) same = same && r1.params[i] == r2.params[i];
+        CHECK(same, "RANDOM: mesma semente = mesmo resultado");
+        const GenResult r0 = randomizeSections(cur, cc, rsLayers | rsMod | rsFx, 5, 0.0f);
+        int changed = 0;
+        for (int i = 0; i < kNumParams; ++i) if (i != P::msVolume && r0.params[i] != cur[i]) ++changed;
+        CHECK(changed == 0, "RANDOM com AMOUNT 0 nao muda nada");
+    }
+
     // ---------------------------------------------------------------- sustentacao longa (drone de 3 minutos) e estresse
     {
         auto e = makeEngine();

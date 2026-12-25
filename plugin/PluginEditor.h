@@ -34,13 +34,23 @@ public:
 juce::Font uiFont(float size, bool bold = false, float kerning = 0.0f);
 
 // Knob do mockup: disco escuro, arco verde neon com brilho, nome e valor embaixo (valor editavel com duplo clique)
-class Knob final : public juce::Component {
+// destino da matriz que um knob controla (-1 = nenhum): para arrastar uma fonte de modulacao ate o knob
+int modDestForParam(int paramIndex);
+
+class Knob final : public juce::Component, public juce::DragAndDropTarget {
 public:
     Knob(AtmosProcessor& p, int paramIndex, const juce::String& label, const juce::String& tip);
     void attachTo(int paramIndex);
     void resized() override;
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
+    // ARRASTAR MODULACAO: solte ENV/LFO/EVO... aqui
+    bool isInterestedInDragSource(const SourceDetails&) override;
+    void itemDragEnter(const SourceDetails&) override { dropHover = true; repaint(); }
+    void itemDragExit(const SourceDetails&) override { dropHover = false; repaint(); }
+    void itemDropped(const SourceDetails&) override;
+    void paintOverChildren(juce::Graphics&) override;
+    std::function<void(int src, int dest)> onModDrop;
     int paramIndex() const { return pid; }
     juce::Slider slider;
     juce::Label value;
@@ -49,6 +59,7 @@ private:
     AtmosProcessor& proc;
     int pid;
     juce::String name;
+    bool dropHover = false;
     std::unique_ptr<SliderAtt> att;
     void refreshValue();
 };
@@ -191,6 +202,66 @@ private:
     std::vector<int> visibleSlots() const;
 };
 
+// botao que tambem e fonte de modulacao arrastavel (ENV 1, ENV 2, LFO 1, LFO 2, EVO...)
+class ModSourceButton final : public juce::TextButton {
+public:
+    ModSourceButton(const juce::String& text, int source) : juce::TextButton(text), src(source) {}
+    void mouseDrag(const juce::MouseEvent&) override;
+    int src;
+};
+
+// EDITOR DE WAVETABLE: desenhe os quadros com o mouse; SAVE grava como tabela do usuario
+class WaveEditor final : public juce::Component {
+public:
+    explicit WaveEditor(AtmosProcessor& p);
+    void open(int layer);
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    std::function<void()> onClose;
+    int frame = 0;
+    std::vector<std::vector<float>> frames;
+private:
+    AtmosProcessor& proc;
+    int layer = 0;
+    juce::String tableName;
+    bool dirty = false;
+    juce::Point<float> last;
+    juce::Rectangle<float> drawArea() const;
+    juce::TextButton prev{"<"}, next{">"}, addF{"+ FRAME"}, delF{"- FRAME"}, sine{"SINE"}, smooth{"SMOOTH"}, norm{"NORMALIZE"}, morphF{"MORPH"},
+        save{"SAVE"}, close{"CLOSE"};
+    void drawTo(juce::Point<float> p);
+};
+
+// NAVEGADOR DE PRESETS: busca, filtros (familia, categoria, tag, estrelas, favoritos), estrelas, tags e nota de cada preset
+class PresetBrowser final : public juce::Component, private juce::ListBoxModel {
+public:
+    explicit PresetBrowser(AtmosProcessor& p);
+    void open();
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    std::function<void()> onClose, onMenu;
+    juce::StringArray shown() const { return items; }
+    void setFilterText(const juce::String& t) { search.setText(t, juce::dontSendNotification); rebuild(); }
+private:
+    int getNumRows() override { return items.size(); }
+    void paintListBoxItem(int row, juce::Graphics&, int w, int h, bool selected) override;
+    void selectedRowsChanged(int row) override;
+    void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override;
+    void rebuild();
+    void showDetails();
+    void load(const juce::String& name);
+    AtmosProcessor& proc;
+    juce::TextEditor search, tags, note;
+    juce::ComboBox filter;
+    juce::ListBox list{"presets", this};
+    juce::TextButton loadBtn{"LOAD"}, closeBtn{"CLOSE"}, favBtn{"FAVORITO"}, menuBtn{"MAIS..."};
+    std::array<juce::TextButton, 5> starBtn;
+    juce::StringArray items;
+    juce::String current;
+};
+
 // grafico do SPECTRAL MORPH (espectro transformado, ao vivo)
 class SpectrumView final : public juce::Component {
 public:
@@ -224,7 +295,7 @@ private:
 
 }  // namespace ui
 
-class AtmosEditor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer {
+class AtmosEditor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, public juce::DragAndDropContainer, private juce::Timer {
 public:
     static constexpr int kBaseW = 1440, kBaseH = 810;
     explicit AtmosEditor(AtmosProcessor&);
@@ -243,6 +314,13 @@ public:
     juce::Component& content() { return root; }
     void refreshNow() { timerCallback(); }   // para as imagens do validador (sem timers)
     juce::StringArray searchPresets(const juce::String& text) const;
+    // v1.1
+    void assignModulation(int src, int dest);   // fonte arrastada ate um knob: usa o primeiro slot livre da matriz
+    void openBrowser();
+    void openWaveEditor();
+    void setScale(float s);
+    ui::PresetBrowser& browserComponent() { return browser; }
+    ui::WaveEditor& waveEditorComponent() { return waveEditor; }
 
 private:
     void timerCallback() override;
@@ -302,7 +380,7 @@ private:
     std::unique_ptr<ui::FilterGraph> globalGraph;
     ui::MotionTrace motionTrace{proc};
     // baixo
-    juce::TextButton env1Btn{"ENV 1"}, env2Btn{"ENV 2"}, lfo1Btn{"LFO 1"}, lfo2Btn{"LFO 2"};
+    ui::ModSourceButton env1Btn{"ENV 1", 0}, env2Btn{"ENV 2", 1}, lfo1Btn{"LFO 1", 2}, lfo2Btn{"LFO 2", 3};
     int envSel = 0, lfoSel = 0;
     std::unique_ptr<ui::Knob> envA, envD, envS, envR, lfoRate, lfoDepth, lfoFade;
     std::unique_ptr<ui::Choice> lfoShape, lfoDiv;
@@ -313,6 +391,18 @@ private:
     ui::Knob *fxDrive = nullptr, *fxChorus = nullptr, *fxDelay = nullptr, *fxReverb = nullptr;
     // rodape
     juce::TextButton abA{"A"}, abB{"B"}, abMenu{"..."};
+    std::unique_ptr<ui::Toggle> morphOn;
+    juce::Slider morphSlider;
+    std::unique_ptr<ui::SliderAtt> morphAtt;
+    juce::TextButton sizeBtn{"85%"};
+    ui::PresetBrowser browser{proc};
+    ui::WaveEditor waveEditor{proc};
+    // RANDOM por secao
+    std::array<bool, 7> rndSections{{true, false, false, false, false, false, false}};
+    juce::Slider rndAmount;
+    juce::TextButton* recBtn = nullptr;
+    juce::TextButton* recLenBtn = nullptr;
+    double recSeconds = 8.0;
     juce::TextButton presetPrev{"<"}, presetNext{">"}, presetName{""}, presetSave{"SAVE"}, presetDup{"COPY"}, presetDel{"DEL"}, undoBtn{"UNDO"}, redoBtn{"REDO"};
     juce::TextButton vPoly{"POLY"}, vMono{"MONO"}, vLegato{"LEGATO"}, panicBtn{"PANIC"}, stopBtn{"STOP"};
     std::unique_ptr<ui::Toggle> holdBtn;

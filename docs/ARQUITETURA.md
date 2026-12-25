@@ -1,6 +1,6 @@
-# EPINOX ATMOS — arquitetura (v1.0.0)
+# EPINOX ATMOS — arquitetura (v1.1.0)
 
-Resposta aos 28 itens da seção 37 do documento do projeto. Tudo o que está descrito existe no código da v1.0.0.
+Resposta aos 28 itens da seção 37 do documento do projeto. Tudo o que está descrito existe no código da v1.1.0.
 
 ## 1. Arquitetura técnica
 Duas camadas:
@@ -10,7 +10,7 @@ Duas camadas:
 ## 2. Pastas e arquivos
 | Arquivo | Conteúdo |
 |---|---|
-| `include/atmos/Params.h` | tabela única dos 442 parâmetros (ID, nome, faixa, padrão, unidade, opções) |
+| `include/atmos/Params.h` | tabela única dos 447 parâmetros (ID, nome, faixa, padrão, unidade, opções) |
 | `Dsp.h` | utilitários: aleatório determinístico, ruído de valor, suavizador, 1 polo, SVF, biquad, linha de atraso |
 | `Osc.h` | osciladores do SYNTH (PolyBLEP, tabelas aditivas com mipmaps, Noise Wave) |
 | `Noise.h` | COSMIC NOISE ENGINE (16 tipos) |
@@ -82,7 +82,7 @@ DEPTH (corte mais escuro, mais graves e sub-oitava, camada A à frente, reverb m
 Nebulosa calculada em baixa resolução (176×68 HIGH, 110×42 LOW, estática OFF) e ampliada, partículas e arco lunar. Lê só atômicos escritos pelo áudio (RMS, picos, bandas grave/aguda, nível de cada camada, evolution). Macros mudam profundidade, transformação, ondas, densidade, velocidade e expansão. Roda no timer da interface (30 Hz), nunca na thread de áudio.
 
 ## 20. Parâmetros e intervalos
-A lista completa e única está em `include/atmos/Params.h` (442 parâmetros: 186 globais + 64 por camada). A DAW mostra todos com nome e unidade.
+A lista completa e única está em `include/atmos/Params.h` (447 parâmetros: 191 globais + 64 por camada). A DAW mostra todos com nome e unidade.
 
 ## 21. CPU
 Taxa de controle de 16 amostras, coeficientes de filtro só no passo de controle, tabelas pré-calculadas, parceiros do modo só quando o nível > 0, FX desligado não processa. Medido (Linux, 1 núcleo, -O2): preset mais pesado com acorde de 4 notas ≈ 32%; estresse ULTRA 16 vozes × 4 camadas × unison 7 com todos os FX ≈ 53%. O plugin mostra a CPU medida na página VOICE.
@@ -101,7 +101,8 @@ JUCE 8.0.12 (baixado pelo CMake), CMake 3.22+, C++20. Instaladores: Inno Setup 6
 - **0.2**: WAVETABLE (com importação depois), SAMPLE (WAV/AIFF, drag and drop), GRANULAR + PARTICLE ENGINE, modo e família GRANULAR.
 - **0.3**: SPECTRAL MORPH, TENSION ENGINE, TONALITY, ATMOS GENERATOR, CINEMATIC/EVOLVING ampliados.
 - **0.4**: MIX FIT + DUCKING (BPM, MIDI, sidechain), LFO por voz, MIDI Learn, undo/redo, busca de presets.
-- **1.0** (esta): 0.2 + 0.3 + 0.4 entregues juntas e 156 presets. Falta: avaliação dos presets por audição e CLAP (avaliar).
+- **1.0**: 0.2 + 0.3 + 0.4 entregues juntas e 156 presets.
+- **1.1** (esta): MORPH A/B, MPE (bend/pressão/slide por nota; fontes Note Pressure e Slide), SPECTRAL ALIGN (latência declarada), REC (resample para GRANULAR/SAMPLE), WAVETABLE EDITOR, PRESET BROWSER (estrelas, tags, notas), RANDOM por seção (`randomizeSections` em `Generator.h`), arrastar ENV/LFO até um knob, tamanho da janela, CLAP (clap-juce-extensions fixo + `tools/clap_check.cpp`), instaladores com a marca EPINOX (`tools/make_installer_art.py`), 20 presets EPINOX Signature (176 no total). Falta: avaliação dos presets por audição.
 
 ## 26. Compilação
 ```
@@ -109,7 +110,7 @@ cmake -S . -B build && cmake --build build --config Release --target EpinoxAtmos
 # só o núcleo e os testes:
 cmake -S . -B build-core -DATMOS_BUILD_PLUGIN=OFF && cmake --build build-core && ctest --test-dir build-core
 ```
-O CI (GitHub Actions) gera `EPINOX-ATMOS-v<versão>-Windows-Setup.exe` e `EPINOX-ATMOS-v<versão>-Mac.pkg` (VST3 + AU, universal).
+O CI (GitHub Actions) gera `EPINOX-ATMOS-v<versão>-Windows-Setup.exe` (VST3 + CLAP) e `EPINOX-ATMOS-v<versão>-Mac.pkg` (VST3 + AU + CLAP, universal).
 
 ## 27. Testes
 Núcleo: afinação (440 Hz, oct/semi/fine, tune, bend, 44,1–192 kHz), aliasing, formas de onda e ruídos distintos, envelopes exatos (60 s / 120 s), 4 camadas/solo/mute/ranges, polifonia/limite/roubo/mono/legato/glide/hold/stop/panic/pedal, mesmo som com qualquer bloco, 7 modos distintos, 6 macros, EVOLUTION (curvas, one shot, ping pong, transporte, por nota), MOTION reproduzível, matriz ±, delay/reverb estáveis com feedback máximo, drive com compensação, estéreo, todos os presets (nível, clip, NaN), drone de 3 minutos, estresse; v1.0: 10 bancos de tabela distintos, posição, sem aliasing, importação, sample (afinação 880 Hz, loop, reverse, start), granular (limites, densidade, determinismo, freeze), particle (28 pares de modos distintos, feedback estável, freeze), spectral (reconstrução 88 dB, bypass, shift, freeze, tone), tension (crescimento, transporte, suspensão), tonality (quantização, atonal, tríade), gerador (10 categorias, nível, determinismo, travas), mix fit e ducking (BPM, MIDI canal 16, sidechain, graves), LFO por voz e da camada.

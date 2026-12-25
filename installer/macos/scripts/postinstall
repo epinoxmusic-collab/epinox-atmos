@@ -2,6 +2,7 @@
 # Tira a quarentena do plugin recem-instalado para o Ableton carregar sem aviso do Gatekeeper.
 xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/EPINOX ATMOS.vst3" 2>/dev/null || true
 xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/Components/EPINOX ATMOS.component" 2>/dev/null || true
+xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/CLAP/EPINOX ATMOS.clap" 2>/dev/null || true
 # o Logic/Ableton reescaneiam AUs depois que o cache e invalidado
 killall -9 AudioComponentRegistrar 2>/dev/null || true
 exit 0

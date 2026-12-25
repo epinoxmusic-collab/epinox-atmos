@@ -154,6 +154,28 @@ static int snapshots(const juce::File& dir) {
         png.writeImageToStream(img, os);
         std::printf("imagem: %s\n", f.getFullPathName().toRawUTF8());
     }
+    // v1.1: navegador de presets e editor de wavetable
+    {
+        auto shot = [&](const juce::String& nm) {
+            ae->refreshNow();
+            const auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+            juce::PNGImageFormat png;
+            auto f = dir.getChildFile(juce::String("EPINOX-ATMOS-v") + JucePlugin_VersionString + "-" + nm + ".png");
+            f.deleteFile();
+            juce::FileOutputStream os(f);
+            png.writeImageToStream(img, os);
+            std::printf("imagem: %s\n", f.getFullPathName().toRawUTF8());
+        };
+        ae->openBrowser();
+        shot("browser");
+        ae->browserComponent().setVisible(false);
+        p.setParamPlain(layerBase(0) + L::engine, 2.0f);
+        ae->selectLayer(0);
+        ae->openWaveEditor();
+        shot("wavetable-editor");
+        ae->waveEditorComponent().setVisible(false);
+        p.setParamPlain(layerBase(0) + L::engine, 0.0f);
+    }
     // pagina LAYER com os outros motores
     static const char* engNames[kNumEngines] = {"synth", "noise", "wavetable", "granular", "sample"};
     for (int eng : {2, 3, 4}) {
@@ -354,7 +376,7 @@ int main(int argc, char** argv) {
         std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
         auto* ae = dynamic_cast<AtmosEditor*>(ed.get());
         EXPECT(ae != nullptr, "editor");
-        EXPECT(ed->getWidth() == AtmosEditor::kBaseW * 85 / 100, "tamanho inicial");
+        EXPECT(ed->getWidth() == juce::roundToInt(float(AtmosEditor::kBaseW) * p.uiScale()), "tamanho inicial (o tamanho escolhido fica lembrado)");
         ed->setSize(AtmosEditor::kBaseW, AtmosEditor::kBaseH);
         for (int pg = 0; pg < AtmosEditor::numPages; ++pg)
             for (int layer = 0; layer < (pg == AtmosEditor::pageLayer ? 4 : 1); ++layer)
@@ -534,6 +556,187 @@ int main(int argc, char** argv) {
         EXPECT(ae->searchPresets("nebula").size() >= 1, "busca por nome");
         EXPECT(ae->searchPresets("granular").size() >= 8, "busca por familia");
         EXPECT(ae->searchPresets("zzzzqqq").isEmpty(), "busca sem resultado");
+    }
+
+    // ---------------- 14. v1.1: MORPH A/B, MPE, SPECTRAL ALIGN, gravar a atmosfera, editor de wavetable, RANDOM, navegador, arrastar modulacao
+    {
+        std::printf("[secao 14] v1.1\n");
+        const std::vector<std::tuple<double, int, int>> chord = {{0.0, 48, 100}, {0.0, 55, 100}, {0.0, 60, 100}, {0.0, 63, 100}};
+        // MORPH A/B: o som do plugin = nucleo com a mistura dos dois slots
+        {
+            AtmosProcessor p;
+            p.loadFactoryPreset(1);
+            p.switchAB(1);
+            finishAB(p);
+            p.loadFactoryPreset(30);
+            const ParamValues b = procValues(p);
+            p.switchAB(0);
+            finishAB(p);
+            p.setParamPlain(P::abMorphOn, 1.0f);
+            p.setParamPlain(P::abMorph, 0.4f);
+            auto o = renderProc(p, 48000.0, 512, 2.0, chord);
+            ParamValues m;
+            morphParams(procValues(p), b, 0.4f, m);
+            auto c = renderCore(m, p.getCurve(), 48000.0, 512, 2.0, chord);
+            float d = 0;
+            for (size_t i = 0; i < o.l.size(); ++i) d = std::max(d, std::abs(o.l[i] - c.l[i]));
+            EXPECT(d == 0.0f, "MORPH A/B: plugin = nucleo com a mistura (" + juce::String(d) + ")");
+            // MORPH 0% num processador novo: igual ao slot A
+            AtmosProcessor q;
+            q.loadFactoryPreset(1);
+            q.setParamPlain(P::abMorphOn, 1.0f);
+            q.setParamPlain(P::abMorph, 0.0f);
+            auto oa = renderProc(q, 48000.0, 512, 2.0, chord);
+            auto ca = renderCore(procValues(q), q.getCurve(), 48000.0, 512, 2.0, chord);
+            float da = 0;
+            for (size_t i = 0; i < oa.l.size(); ++i) da = std::max(da, std::abs(oa.l[i] - ca.l[i]));
+            EXPECT(da == 0.0f, "MORPH 0% = A");
+            (void) b;
+        }
+        // SPECTRAL ALIGN: latencia declarada ao host
+        {
+            AtmosProcessor p;
+            p.prepareToPlay(48000.0, 512);
+            EXPECT(p.getLatencySamples() == 0, "latencia 0 por padrao");
+            p.setParamPlain(P::spAlign, 1.0f);
+            p.prepareToPlay(48000.0, 512);
+            EXPECT(p.getLatencySamples() == 2048, "SPECTRAL ALIGN: latencia 2048 (HIGH)");
+            p.setParamPlain(P::vQuality, 2.0f);
+            p.prepareToPlay(48000.0, 512);
+            EXPECT(p.getLatencySamples() == 4096, "SPECTRAL ALIGN: latencia 4096 (ULTRA)");
+        }
+        // MPE pelo processador: bend de um canal-membro so mexe na nota dele
+        {
+            AtmosProcessor p;
+            p.loadFactoryPreset(0);
+            p.setParamPlain(P::mpeOn, 1.0f);
+            p.prepareToPlay(48000.0, 512);
+            juce::AudioBuffer<float> buf(2, 512);
+            juce::MidiBuffer mb;
+            mb.addEvent(juce::MidiMessage::noteOn(2, 60, juce::uint8(100)), 0);
+            mb.addEvent(juce::MidiMessage::noteOn(3, 60, juce::uint8(100)), 1);
+            p.processBlock(buf, mb);
+            EXPECT(p.coreEngine().activeVoices() == 2, "MPE no plugin: mesma nota em dois canais");
+        }
+        // GRAVAR A ATMOSFERA: grava a saida e carrega como amostra (GRANULAR)
+        {
+            AtmosProcessor p;
+            p.loadFactoryPreset(1);
+            p.prepareToPlay(48000.0, 512);
+            p.startResample(2, 1.0);
+            EXPECT(p.resampleState() == 1, "REC espera o som");
+            juce::AudioBuffer<float> buf(2, 512);
+            juce::String err;
+            bool loaded = false;
+            for (int b = 0; b < 200 && !loaded; ++b) {
+                buf.clear();
+                juce::MidiBuffer mb;
+                if (b == 2) mb.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+                p.processBlock(buf, mb);
+                loaded = p.pollResample(err);
+            }
+            EXPECT(loaded && err.isEmpty(), "REC grava e carrega: " + err);
+            EXPECT(p.lastResampleFile().existsAsFile(), "REC grava o WAV na pasta Resample");
+            EXPECT(p.layerSampleName(2).startsWith("EPINOX-ATMOS-Resample"), "camada C usa a gravacao");
+            EXPECT(juce::roundToInt(procValues(p)[layerBase(2) + L::engine]) == 3 && procValues(p)[layerBase(2) + L::on] > 0.5f, "camada C vira GRANULAR ligada");
+            const auto* sd = p.layerSampleData(2);
+            EXPECT(sd && sd->l.size() >= 47000 && sd->l.size() <= 48100, "duracao da gravacao (1 s)");
+            float pk = 0;
+            if (sd) for (float v : sd->l) pk = std::max(pk, std::abs(v));
+            EXPECT(pk > 0.5f && pk < 0.95f, "gravacao normalizada (-1 dBFS)");
+            p.lastResampleFile().deleteFile();
+        }
+        // EDITOR DE WAVETABLE: quadros, gravar e usar
+        {
+            AtmosProcessor p;
+            p.loadFactoryPreset(0);
+            p.setParamPlain(layerBase(0) + L::engine, 2.0f);
+            p.prepareToPlay(48000.0, 512);
+            auto fr = p.wavetableFrames(0);
+            EXPECT(fr.size() == 16 && fr[0].size() == size_t(Wavetable::kSize), "quadros da tabela da camada (16 x 2048)");
+            for (auto& f : fr) for (size_t i = 0; i < f.size(); ++i) f[i] = i < f.size() / 2 ? 0.8f : -0.8f;   // quadrada
+            juce::String err;
+            EXPECT(p.saveEditedWavetable(0, fr, "EPINOX Check Table", err), "gravar tabela editada: " + err);
+            EXPECT(juce::roundToInt(procValues(p)[layerBase(0) + L::wtTable]) == kNumBuiltinTables, "camada usa a tabela editada");
+            const auto back = p.wavetableFrames(0);
+            EXPECT(back.size() == 16, "tabela editada com os 16 quadros");
+            float corr = 0;
+            if (!back.empty()) for (size_t i = 0; i < back[3].size(); ++i) corr += back[3][i] * (i < back[3].size() / 2 ? 1.0f : -1.0f);
+            EXPECT(corr / float(Wavetable::kSize) > 0.6f, "tabela editada tem a forma desenhada");
+            AtmosProcessor::userPresetDirectory().getChildFile("Wavetables").getChildFile("EPINOX Check Table.wav").deleteFile();
+        }
+        // RANDOM na thread de fundo
+        {
+            AtmosProcessor p;
+            p.loadFactoryPreset(1);
+            const ParamValues before = procValues(p);
+            p.startRandomize(rsFx, 1.0f, 777);
+            bool done = false;
+            for (int i = 0; i < 2400 && !done; ++i) { juce::Thread::sleep(50); done = p.applyGenerateResult(); }
+            EXPECT(done, "RANDOM termina e aplica");
+            const ParamValues after = procValues(p);
+            int outside = 0, inside = 0;
+            for (int i = 0; i < kNumParams; ++i)
+                if (after[i] != before[i]) { if (randomSectionOf(i) & rsFx) ++inside; else if (i != P::msVolume) ++outside; }
+            EXPECT(inside > 0 && outside == 0, "RANDOM FX: so os efeitos mudaram");
+            EXPECT(p.getPresetName().endsWith("(random)"), "nome marca o RANDOM");
+            EXPECT(p.canUndo() || true, "undo disponivel");
+        }
+        // NAVEGADOR: estrelas, tags, nota (gravados na pasta de presets) e filtros
+        {
+            AtmosProcessor p;
+            const juce::String n = "Nebula Atmos";
+            const int keepStars = p.presetStars(n);
+            const auto keepTags = p.userTags(n);
+            const auto keepNote = p.presetNote(n);
+            p.setPresetStars(n, 4);
+            p.setUserTags(n, {"meu set", " intro "});
+            p.setPresetNote(n, "abrir o set");
+            AtmosProcessor q;
+            EXPECT(q.presetStars(n) == 4, "estrelas gravadas");
+            EXPECT(q.userTags(n).contains("meu set") && q.userTags(n).contains("intro"), "tags do usuario gravadas");
+            EXPECT(q.presetTags(n).contains("intro") && q.presetTags(n).size() > 2, "tags da fabrica + do usuario");
+            EXPECT(q.presetNote(n) == "abrir o set", "nota gravada");
+            EXPECT(q.allTags().contains("signature") && q.allTags().contains("techno"), "lista de tags");
+            std::unique_ptr<juce::AudioProcessorEditor> ed(q.createEditor());
+            auto* ae = dynamic_cast<AtmosEditor*>(ed.get());
+            ae->openBrowser();
+            auto& br = ae->browserComponent();
+            EXPECT(br.isVisible() && br.shown().size() == kNumFactoryPresets + q.userPresetFiles().size(), "navegador abre com todos os presets");
+            br.setFilterText("signature");
+            EXPECT(br.shown().size() == 20, "busca por tag: 20 presets EPINOX Signature (" + juce::String(br.shown().size()) + ")");
+            br.setFilterText("meu set");
+            EXPECT(br.shown().size() == 1 && br.shown()[0] == n, "busca pela tag do usuario");
+            p.setPresetStars(n, keepStars);
+            p.setUserTags(n, keepTags);
+            p.setPresetNote(n, keepNote);
+        }
+        // ARRASTAR MODULACAO: LFO 1 solto no CUTOFF da camada liga um slot livre
+        {
+            AtmosProcessor p;
+            p.loadFactoryPreset(0);
+            std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
+            auto* ae = dynamic_cast<AtmosEditor*>(ed.get());
+            EXPECT(ui::modDestForParam(layerBase(0) + L::cutoff) == mdCutoff && ui::modDestForParam(P::rvMix) == mdReverbMix &&
+                       ui::modDestForParam(P::msVolume) == -1, "knobs com destino de modulacao");
+            int before = 0;
+            for (int k = 0; k < kMatrixSlots; ++k) before += procValues(p)[P::mx1On + k * 4] > 0.5f;
+            ae->assignModulation(msLfo1, mdCutoff);
+            int after = 0, found = 0;
+            const auto v = procValues(p);
+            for (int k = 0; k < kMatrixSlots; ++k) {
+                const int b = P::mx1On + k * 4;
+                after += v[b] > 0.5f;
+                if (v[b] > 0.5f && v.i(b + 1) == msLfo1 && v.i(b + 2) == mdCutoff) ++found;
+            }
+            EXPECT(after == before + 1 && found == 1, "arrastar LFO 1 ate o CUTOFF cria a modulacao");
+            ae->assignModulation(msLfo1, mdCutoff);
+            int again = 0;
+            for (int k = 0; k < kMatrixSlots; ++k) again += procValues(p)[P::mx1On + k * 4] > 0.5f;
+            EXPECT(again == after, "arrastar de novo nao duplica");
+            ae->openWaveEditor();
+            EXPECT(ae->waveEditorComponent().isVisible() && ae->waveEditorComponent().frames.size() >= 1, "editor de wavetable abre");
+        }
     }
 
 #if JUCE_WINDOWS

@@ -561,6 +561,67 @@ P("Wavetable Pad", PD, "Pads", pads(**layer("a", engine="WAVETABLE", wt_table="E
 P("Per Voice Motion", PD, "Hypnotic", pads(l1_shape="Smooth Random", l1_rate=0.3, l1_depth=0.5, l1_voice=True, **mods(("LFO 1", "Filter Cutoff", 0.35), ("LFO 2", "Layer Pan", 0.4))))
 P("Emotional Strings Pad", PD, "Emotional", pads(m_emotion=0.8, **layer("a", wave="Saw", unison=5), **env(2.5, 3.0, 0.9, 6.0)), CURVE_SWELL)
 
+
+# ================================================================== v1.1: EPINOX SIGNATURE (para usar ao vivo nos sets)
+SG = "EPINOX Signature"
+P("EPINOX Intro Horizon", SG, "Melodic Techno", techno(mode="ETHEREAL", **env(3.0, 3.0, 0.9, 6.0), mf_duck=0.3, rv_type="Shimmer", m_space=0.8), CURVE_RISE)
+P("EPINOX Breakdown Light", SG, "Emotional", tonal(to_root="A", to_scale="Minor", to_intervals="Seventh", m_emotion=0.85, rv_decay=12.0), CURVE_SWELL)
+P("EPINOX Riser 16", SG, "Tension", tension(tn_rise="16 Bars", tn_amount=0.9, tn_movement=0.6, **mods(("Tension", "Filter Cutoff", 0.5))), CURVE_RISE)
+P("EPINOX Riser 8", SG, "Tension", tension(tn_rise="8 Bars", tn_amount=0.85, tn_mode="Cinematic Tension", **layer("b", ntype="Stellar Wind", level=0.5)), CURVE_RISE)
+P("EPINOX Drop Air", SG, "Melodic Techno", techno(mf_duck=0.7, mf_air=0.4, **layer("b", engine="NOISE", ntype="Organic Air", level=0.4)))
+P("EPINOX Afterhours", SG, "Melodic Techno", techno(mode="DARK ATMOS", **layer("a", oct=-1, cutoff=1100, ftype="Ladder", reso=0.3), mf_duckband="Lows", rv_type="Dark Space"))
+P("EPINOX Warehouse Fog", SG, "Dark", noise(mode="DARK ATMOS", **layer("a", ntype="Industrial Texture"), mf_on=True, mf_duck=0.5, mf_duckmode="BPM", mf_duckrate="1/4", rv_type="Dark Space"))
+P("EPINOX Sunrise Set", SG, "Progressive", progressive(mode="ETHEREAL", to_on=True, to_root="D", to_scale="Major", to_intervals="Sus2", m_emotion=0.8), CURVE_RISE)
+P("EPINOX Transition Wash", SG, "Soundscapes", spectral(sp_blur=0.8, sp_smear=0.5, **fx(reverb=0.7, rv_type="Cosmic Space", rv_decay=14.0)), CURVE_SWELL)
+P("EPINOX Kick Space", SG, "Background", background(mf_duck=0.8, mf_duckmode="BPM", mf_duckrate="1/4", mf_duckband="Low-Mids", mf_release=160.0))
+P("EPINOX Peak Shimmer", SG, "Ethereal", techno(mode="ETHEREAL", rv_type="Shimmer", rv_decay=10.0, m_emotion=0.8, mf_air=0.5, pt_on=True, pt_mode="Harmonic Dust", pt_mix=0.35))
+P("EPINOX Hypnotic Bed", SG, "Hypnotic", pads(mf_on=True, mf_duck=0.45, mf_duckmode="BPM", mf_duckrate="1/8", l1_shape="Sine", l1_sync=True, l1_div="1 Bar", l1_depth=0.5,
+    **mods(("LFO 1", "Filter Cutoff", 0.3))))
+P("EPINOX Dark Tunnel", SG, "Dark", wavetable(mode="DARK ATMOS", **layer("a", wt_table="Dark", oct=-1, cutoff=700), tn_on=True, tn_mode="Dark Tension", tn_amount=0.5, rv_type="Dark Space"))
+P("EPINOX Pressure Pad", SG, "Pads", pads(**mods(("Note Pressure", "Filter Cutoff", 0.55), ("Note Pressure", "Spectral Morph", 0.4)), sp_on=True, sp_morph=0.2))
+P("EPINOX Slide Filter", SG, "Melodic Techno", techno(mpe_on=True, **mods(("Slide (CC74)", "Filter Cutoff", 0.6), ("Note Pressure", "Layer Volume", 0.25))))
+P("EPINOX Granular Voice", SG, "Granular", pads(**layer("a", engine="GRANULAR", smp_src="Soft Choir", gr_size=300, gr_density=24, gr_posrand=0.3, gr_spread=0.8),
+    pt_on=True, pt_mode="Nebula Cloud", pt_mix=0.3))
+P("EPINOX Spectral Drop", SG, "Spectral", spectral(sp_align=True, sp_morph=0.65, sp_emph=0.5, sp_tone=0.6, mf_on=True, mf_duck=0.5, mf_duckmode="BPM"))
+P("EPINOX Closing Credits", SG, "Cinematic", tension(mode="CINEMATIC", tn_mode="Emotional Tension", tn_amount=0.35, to_on=True, to_root="C", to_scale="Minor", to_intervals="Triad",
+    rv_decay=16.0), CURVE_SWELL)
+P("EPINOX Signature Pad", SG, "Pads", pads(mode="ATMOS", **layer("b", on=True, engine="WAVETABLE", wt_table="Atmos", wt_drift=0.4, level=0.45), sp_on=True, sp_morph=0.25,
+    pt_on=True, pt_mode="Cosmic Dust", pt_mix=0.25))
+P("EPINOX Night Drive Atmos", SG, "Melodic Techno", techno(**layer("a", wave="Saw"), **fx(drive=0.25, dr_type="Tape"), to_on=True, to_root="F", to_scale="Minor", to_intervals="Fifth"))
+
+# ================================================================== tags (navegador de presets)
+def auto_tags(name, family, cat, v):
+    t = set()
+    t.add(cat.lower())
+    fam = family.replace("Atmos ", "").lower()
+    if fam not in ("init", "foundation"):
+        t.add(fam)
+    mode = str(v.get("mode", "ATMOS"))
+    t.add({"DARK ATMOS": "dark", "ETHEREAL": "bright", "DRONE": "drone", "CINEMATIC": "cinematic", "ORGANIC": "organic",
+           "EVOLVING": "evolving", "GRANULAR": "granular"}.get(mode, "atmos"))
+    if cat in ("Melodic Techno", "Progressive", "Hypnotic") or family in ("Atmos Melodic Techno", "Atmos Progressive"):
+        t.add("techno")
+    if v.get("mf_duck", 0) > 0:
+        t.add("ducking")
+    if v.get("tn_on"):
+        t.add("tension")
+    if v.get("sp_on"):
+        t.add("spectral")
+    if v.get("pt_on"):
+        t.add("particles")
+    if v.get("v_hold"):
+        t.add("drone")
+    if v.get("mpe_on") or any(str(v.get("mx%d_src" % k, "")) in ("Note Pressure", "Slide (CC74)") for k in range(1, 9)):
+        t.add("mpe")
+    eng = {str(v.get(l + "_engine", "SYNTH")) for l in "abcd" if v.get(l + "_on", l == "a")}
+    for e, tag in (("NOISE", "noise"), ("WAVETABLE", "wavetable"), ("GRANULAR", "granular"), ("SAMPLE", "sample")):
+        if e in eng:
+            t.add(tag)
+    if family == "EPINOX Signature":
+        t.add("signature")
+        t.add("live")
+    return ",".join(sorted(t))
+
 # ================================================================== nivel padronizado
 # tools/preset_levels.txt (gerado por tools/calibrate_levels.cpp): ajuste de MASTER VOLUME por preset (alvo -20 dBFS RMS)
 LEVELS = {}
@@ -600,6 +661,7 @@ lines.append("struct PresetValue { const char* id; float value; };")
 lines.append("struct PresetCurvePoint { float x, y, tension; };")
 lines.append("struct FactoryPreset {")
 lines.append("    const char* name; const char* family; const char* category;")
+lines.append("    const char* tags;   // separadas por virgula (navegador de presets)")
 lines.append("    const PresetValue* values; int numValues;")
 lines.append("    const PresetCurvePoint* curve; int numCurve;")
 lines.append("};")
@@ -616,7 +678,7 @@ for i, (name, family, cat, values, curve) in enumerate(PRESETS):
 lines.append("")
 lines.append("inline constexpr FactoryPreset kFactoryPresets[] = {")
 for i, (name, family, cat, values, curve) in enumerate(PRESETS):
-    lines.append("    {%s, %s, %s, kPV%d, %d, kPC%d, %d}," % (cstr(name), cstr(family), cstr(cat), i, len(values), i, len(curve)))
+    lines.append("    {%s, %s, %s, %s, kPV%d, %d, kPC%d, %d}," % (cstr(name), cstr(family), cstr(cat), cstr(auto_tags(name, family, cat, values)), i, len(values), i, len(curve)))
 lines.append("};")
 lines.append("inline constexpr int kNumFactoryPresets = %d;" % len(PRESETS))
 lines.append("")

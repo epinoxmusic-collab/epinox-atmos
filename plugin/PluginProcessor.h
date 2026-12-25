@@ -114,6 +114,34 @@ public:
     bool isGenerating() const { return generating.load(); }
     bool applyGenerateResult();   // a interface chama no timer; true quando aplicou
 
+    // ---------------------------------------------------------------- v1.1
+    // RANDOM por secao (mesma thread de fundo do gerador; o resultado entra pelo applyGenerateResult)
+    void startRandomize(unsigned sections, float amount, int seed);
+    // MORPH A/B: valores do outro slot (para o audio misturar)
+    void refreshMorphOther();
+    // GRAVAR A ATMOSFERA: grava a saida (comeca quando o som comeca) e carrega como amostra da camada
+    void startResample(int layer, double seconds);
+    void cancelResample() { recState.store(0); }
+    int resampleState() const { return recState.load(); }   // 0 parado, 1 esperando som, 2 gravando, 3 pronto
+    float resampleProgress() const { return recTarget > 0 ? float(recPos.load()) / float(recTarget) : 0.0f; }
+    bool pollResample(juce::String& error);   // a interface chama no timer; true quando carregou
+    juce::File lastResampleFile() const { return lastResample; }
+    // EDITOR DE WAVETABLE
+    std::vector<std::vector<float>> wavetableFrames(int layer) const;   // quadros (2048 amostras) da tabela da camada
+    bool saveEditedWavetable(int layer, const std::vector<std::vector<float>>& frames, const juce::String& name, juce::String& error);
+    // NAVEGADOR DE PRESETS: estrelas, tags e notas (arquivo preset-meta.xml na pasta de presets)
+    int presetStars(const juce::String& name) const;
+    void setPresetStars(const juce::String& name, int stars);
+    juce::StringArray presetTags(const juce::String& name) const;   // da fabrica + as do usuario
+    juce::StringArray userTags(const juce::String& name) const;
+    void setUserTags(const juce::String& name, const juce::StringArray& tags);
+    juce::String presetNote(const juce::String& name) const;
+    void setPresetNote(const juce::String& name, const juce::String& note);
+    juce::StringArray allTags() const;
+    // tamanho da janela (lembrado em todos os projetos)
+    float uiScale() const { return uiScaleValue; }
+    void setUiScale(float s);
+
     // para o validador: processa com o nucleo (som identico)
     atmos::Engine& coreEngine() { return engine; }
     float cpuLoad() const { return cpu.load(std::memory_order_relaxed); }
@@ -159,8 +187,26 @@ private:
     // GENERATOR
     std::unique_ptr<juce::Thread> genThread;
     std::atomic<bool> generating{false}, genReady{false};
+    bool randomizing = false;
     atmos::GenResult genResult;
     juce::CriticalSection genLock;
+    // MORPH A/B (buffer duplo: a interface escreve no livre e troca o indice)
+    std::array<std::array<float, atmos::kNumParams>, 2> morphOther{};
+    std::atomic<int> morphOtherIdx{0};
+    // GRAVAR A ATMOSFERA
+    std::vector<float> recL, recR;
+    std::atomic<int> recState{0}, recPos{0};
+    int recTarget = 0, recLayer = 0;
+    double recRate = 48000.0;
+    juce::File lastResample;
+    // metadados dos presets
+    juce::ValueTree meta{"PRESETMETA"};
+    void loadMeta();
+    void saveMeta() const;
+    juce::ValueTree metaFor(const juce::String& name, bool create);
+    float uiScaleValue = 0.85f;
+    void updateLatency();
+    void record(const float* l, const float* r, int n);
     atmos::EvoCurveData curve;
     juce::String presetName{"Epinox Default"};
     juce::String userPresetPath;

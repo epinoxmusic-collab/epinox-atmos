@@ -47,6 +47,42 @@ inline float measureLevelDb(const ParamValues& pv, const EvoCurveData& curve, do
 
 struct GenResult { ParamValues params; EvoCurveData curve; float levelDb = 0; };
 
+// limites de seguranca (nada agressivo, nada instavel): usados pelo gerador e pelo RANDOM
+inline void applySafetyLimits(ParamValues& out) {
+    for (int l = 0; l < kNumLayers; ++l) {
+        const int b = layerBase(l);
+        out[b + L::reso] = std::min(out[b + L::reso], 0.55f);
+        out[b + L::cutoff] = std::min(out[b + L::cutoff], 12000.0f);
+        out[b + L::level] = std::min(out[b + L::level], 0.95f);
+        out[b + L::unison] = std::min(out[b + L::unison], 5.0f);
+        out[b + L::fDrive] = std::min(out[b + L::fDrive], 0.4f);
+    }
+    out[P::dlFb] = std::min(out[P::dlFb], 0.65f);
+    out[P::ptFeedback] = std::min(out[P::ptFeedback], 0.5f);
+    out[P::chFb] = std::min(out[P::chFb], 0.5f);
+    out[P::drAmount] = std::min(out[P::drAmount], 0.55f);
+    out[P::gfReso] = std::min(out[P::gfReso], 0.5f);
+    if (out.i(P::rvType) == rvInfinite) out[P::rvMix] = std::min(out[P::rvMix], 0.5f);
+}
+
+// mede e ajusta o MASTER VOLUME para -20 dBFS (ate 3 passadas por causa da protecao de saida); devolve o nivel final
+inline float fitLevel(ParamValues& out, const EvoCurveData& curve, const std::vector<bool>& locked, bool preserveLayers) {
+    for (int pass = 0; pass < 3; ++pass) {
+        const float db = measureLevelDb(out, curve);
+        if (db < -90.0f || std::fabs(db + 20.0f) < 0.75f) break;   // sem som, ou ja no alvo
+        const float want = out[P::msVolume] + (-20.0f - db);
+        out[P::msVolume] = clampv(want, -30.0f, 6.0f);
+        // se o volume geral chegou no maximo, sobe as camadas (sem passar de 100%)
+        if (want > 6.0f && !preserveLayers)
+            for (int l = 0; l < kNumLayers; ++l) {
+                const int pi = layerBase(l) + L::level;
+                if (pi < int(locked.size()) && locked[size_t(pi)]) continue;
+                out[pi] = std::min(1.0f, out[pi] * dbToGain(0.5f * (want - 6.0f)));
+            }
+    }
+    return measureLevelDb(out, curve);
+}
+
 inline GenResult generateAtmos(const ParamValues& current, const EvoCurveData& currentCurve, const GenRequest& rq) {
     Rng rng(rq.seed * 2654435761u + uint32_t(rq.category) * 97u + 11u);
     ParamValues t = current;   // alvo
@@ -205,21 +241,7 @@ inline GenResult generateAtmos(const ParamValues& current, const EvoCurveData& c
         else if (rng.uni() < rq.variation) out[i] = t[i];
         out[i] = clampToSpec(i, out[i]);
     }
-    // ---------------- limites de seguranca (nada agressivo, nada instavel)
-    for (int l = 0; l < kNumLayers; ++l) {
-        const int b = layerBase(l);
-        out[b + L::reso] = std::min(out[b + L::reso], 0.55f);
-        out[b + L::cutoff] = std::min(out[b + L::cutoff], 12000.0f);
-        out[b + L::level] = std::min(out[b + L::level], 0.95f);
-        out[b + L::unison] = std::min(out[b + L::unison], 5.0f);
-        out[b + L::fDrive] = std::min(out[b + L::fDrive], 0.4f);
-    }
-    out[P::dlFb] = std::min(out[P::dlFb], 0.65f);
-    out[P::ptFeedback] = std::min(out[P::ptFeedback], 0.5f);
-    out[P::chFb] = std::min(out[P::chFb], 0.5f);
-    out[P::drAmount] = std::min(out[P::drAmount], 0.55f);
-    out[P::gfReso] = std::min(out[P::gfReso], 0.5f);
-    if (out.i(P::rvType) == rvInfinite) out[P::rvMix] = std::min(out[P::rvMix], 0.5f);
+    applySafetyLimits(out);
     // ---------------- curva do EVOLUTION
     res.curve = currentCurve;
     if (rq.variation >= 0.5f && !(rq.locked.size() > size_t(P::evoCurve) && rq.locked[size_t(P::evoCurve)])) {
@@ -231,21 +253,106 @@ inline GenResult generateAtmos(const ParamValues& current, const EvoCurveData& c
         c.sanitize();
         res.curve = c;
     }
-    // ---------------- nivel: mede e ajusta para -20 dBFS (duas passadas por causa da protecao de saida)
-    for (int pass = 0; pass < 3; ++pass) {
-        res.levelDb = measureLevelDb(out, res.curve);
-        if (res.levelDb < -90.0f || std::fabs(res.levelDb + 20.0f) < 0.75f) break;   // sem som, ou ja no alvo
-        const float want = out[P::msVolume] + (-20.0f - res.levelDb);
-        out[P::msVolume] = clampv(want, -30.0f, 6.0f);
-        // se o volume geral chegou no maximo, sobe as camadas (sem passar de 100%)
-        if (want > 6.0f && !rq.preserveLayers)
-            for (int l = 0; l < kNumLayers; ++l) {
-                const int pi = layerBase(l) + L::level;
-                if (pi < int(rq.locked.size()) && rq.locked[size_t(pi)]) continue;
-                out[pi] = std::min(1.0f, out[pi] * dbToGain(0.5f * (want - 6.0f)));
-            }
+    res.levelDb = fitLevel(out, res.curve, rq.locked, rq.preserveLayers);
+    return res;
+}
+
+// ================================================================== RANDOM por secao (v1.1)
+// Sorteia so as secoes marcadas; o resto fica travado. amount: 0 = nada muda, 1 = valores totalmente novos.
+enum RandomSection : unsigned {
+    rsLayers = 1u << 0,     // osciladores, motores, filtros das camadas ligadas
+    rsMod = 1u << 1,        // LFO 1/2, matriz, LFO das camadas
+    rsEnv = 1u << 2,        // ENV 1/2, tempo do envelope de cada camada
+    rsFx = 1u << 3,         // DRIVE, CHORUS, DELAY, REVERB, filtro global
+    rsMotion = 1u << 4,     // EVOLUTION e INFINITE MOTION
+    rsMacros = 1u << 5,     // os 6 macros
+    rsAdvanced = 1u << 6,   // PARTICLE, SPECTRAL, TENSION
+};
+inline constexpr int kNumRandomSections = 7;
+inline constexpr const char* kRandomSectionNames = "LAYERS|MOD|ENV|FX|MOTION|MACROS|ADVANCED";
+
+inline unsigned randomSectionOf(int i) {
+    if (i >= P::numGlobal) {
+        const int p = (i - P::numGlobal) % L::count;
+        switch (p) {
+            case L::on: case L::solo: case L::mute: case L::level: case L::keyLo: case L::keyHi: case L::velLo: case L::velHi: return 0;
+            case L::envScale: return rsEnv;
+            case L::lfShape: case L::lfRate: case L::lfDepth: case L::lfDest: return rsMod;
+            default: return rsLayers;
+        }
     }
-    res.levelDb = measureLevelDb(out, res.curve);
+    if (i >= P::mDepth && i <= P::mSpace) return rsMacros;
+    if (i >= P::e1A && i <= P::e2Loop) return rsEnv;
+    if ((i >= P::l1Shape && i <= P::l2Bipolar) || (i >= P::mx1On && i <= P::mx8Amt) || i == P::l1Voice || i == P::l2Voice) return rsMod;
+    if (i >= P::evoOn && i <= P::moBars) return rsMotion;
+    if ((i >= P::drOn && i <= P::rvMix) || (i >= P::gfType && i <= P::gfReso)) return rsFx;
+    if ((i >= P::ptOn && i <= P::ptFeedback) || (i >= P::spOn && i <= P::spIsolate) || (i >= P::tnOn && i <= P::tnMovement)) return rsAdvanced;
+    return 0;   // modo, vozes, saida, tonalidade, mix fit, MPE, morph: nunca sorteados
+}
+
+inline GenResult randomizeSections(const ParamValues& current, const EvoCurveData& currentCurve, unsigned sections, uint32_t seed, float amount) {
+    Rng rng(seed * 2246822519u + sections * 3266489917u + 7u);
+    GenResult res;
+    ParamValues out = current;
+    amount = clampv(amount, 0.0f, 1.0f);
+    if (amount <= 0.0f) { res.params = out; res.curve = currentCurve; res.levelDb = measureLevelDb(out, currentCurve); return res; }
+    for (int i = 0; i < kNumParams; ++i) {
+        const unsigned sec = randomSectionOf(i);
+        if (!(sec & sections)) continue;
+        if (i >= P::numGlobal && current[layerBase((i - P::numGlobal) / L::count) + L::on] < 0.5f) continue;   // so camadas ligadas
+        const auto& sp = spec(i);
+        float target = current[i];
+        if (sp.type == PType::Float) {
+            const float u = rng.uni();
+            if (sp.skewCentre > 0.0f && sp.min > 0.0f && sp.max / sp.min >= 10.0f) target = std::exp(std::log(sp.min) + (std::log(sp.max) - std::log(sp.min)) * u);
+            else target = sp.min + (sp.max - sp.min) * u;
+            out[i] = current[i] + (target - current[i]) * amount;
+        } else {
+            if (rng.uni() >= amount) continue;
+            if (sp.type == PType::Bool) target = rng.uni() < 0.55f ? 1.0f : 0.0f;
+            else target = std::floor(sp.min + (sp.max - sp.min + 1.0f) * rng.uni());
+            out[i] = target;
+        }
+        out[i] = clampToSpec(i, out[i]);
+    }
+    // escolhas que nao fazem sentido no sorteio
+    for (int l = 0; l < kNumLayers; ++l) {
+        const int b = layerBase(l);
+        if (out.i(b + L::smpSrc) == 0 && current.i(b + L::smpSrc) != 0) out[b + L::smpSrc] = current[b + L::smpSrc] > 0.5f ? current[b + L::smpSrc] : 1.0f;   // amostra do usuario so se ja estava
+        if (out.i(b + L::wtTable) == kNumBuiltinTables && current.i(b + L::wtTable) != kNumBuiltinTables) out[b + L::wtTable] = current[b + L::wtTable];
+        if (l == 0 && out.i(b + L::engine) == 1 && current.i(b + L::engine) != 1) out[b + L::engine] = current[b + L::engine];   // camada A nao vira so ruido
+        if ((sections & rsEnv) && out[b + L::envScale] != current[b + L::envScale]) out[b + L::envScale] = clampv(out[b + L::envScale], 0.5f, 2.0f);
+    }
+    if (sections & rsEnv) {   // envelopes de atmosfera: nada de ataque/release secos demais nem de 60 s
+        out[P::e1A] = clampv(out[P::e1A], 0.05f, 12.0f);
+        out[P::e1R] = clampv(out[P::e1R], 0.8f, 20.0f);
+        out[P::e1S] = std::max(out[P::e1S], 0.4f);
+    }
+    if (sections & rsMod)
+        for (int k = 0; k < kMatrixSlots; ++k) {
+            const int b = P::mx1On + k * 4;
+            const int src = out.i(b + 1);
+            if (src == msAftertouch || src == msModWheel || src == msPressure || src == msSlide) out[b + 1] = float(msLfo1 + int(rng.next() % 2u));   // fontes que dependem do controlador
+            out[b + 3] = clampv(out[b + 3], -0.6f, 0.6f);
+        }
+    {   // limites de seguranca so no que foi sorteado (o que estava travado fica exatamente igual)
+        ParamValues safe = out;
+        applySafetyLimits(safe);
+        for (int i = 0; i < kNumParams; ++i) if (randomSectionOf(i) & sections) out[i] = safe[i];
+    }
+    res.curve = currentCurve;
+    if ((sections & rsMotion) && amount >= 0.5f) {
+        EvoCurveData c;
+        c.n = 3 + int(rng.next() % 4u);
+        for (int i = 0; i < c.n; ++i) c.pts[size_t(i)] = {float(i) / float(c.n - 1), 0.05f + 0.9f * rng.uni(), 0.0f};
+        c.pts[size_t(c.n - 1)].y = c.pts[0].y;
+        c.sanitize();
+        res.curve = c;
+    }
+    std::vector<bool> locked(size_t(kNumParams), false);
+    if (amount <= 0.0f) { res.params = out; res.levelDb = measureLevelDb(out, res.curve); return res; }
+    res.levelDb = fitLevel(out, res.curve, locked, !(sections & rsLayers));
+    res.params = out;
     return res;
 }
 
