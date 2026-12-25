@@ -32,8 +32,9 @@ Os presets e projetos da v0.1.0 continuam abrindo (IDs dos parâmetros não muda
 **Interface**
 - Abas dos 5 motores, 11 páginas no display (NEBULA, LAYER, MOD, MOTION, ADV, FX, TENSION, TONAL, MIX, GEN, VOICE), painéis PARTICLE ENGINE e SPECTRAL MORPH ativos, UNDO/REDO no rodapé, marca do CC ligado em cada knob, contador de grãos e de CCs na página VOICE.
 
-**Correção**
+**Correções**
 - O parâmetro "Engine" de cada camada aceitava só SYNTH/NOISE; agora aceita os 5 motores (teste novo confere todas as listas de opções).
+- SPECTRAL MORPH: o envelope do FORMANT podia chegar a zero ou ficar negativo e gerar silêncio/NaN no Mac (achado pelo teste do CI no preset Formant Shadows). Agora a soma é em double, a magnitude nunca fica negativa e o ganho do formant tem limite de +24 dB.
 
 **Testes**: núcleo 901 verificações; validador do plugin 106 (inclui som da amostra do usuário igual ao núcleo, importação de tabela, estado com amostra/tabela/MIDI Learn, undo/redo, sidechain, gerador, busca e todas as páginas e motores sem controle sobreposto). 0 falhas. CPU: preset mais pesado 32% de um núcleo; estresse ULTRA 53%.
 

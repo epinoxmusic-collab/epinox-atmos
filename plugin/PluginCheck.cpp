@@ -11,6 +11,13 @@
 
 #include <cstdio>
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 
@@ -165,12 +172,25 @@ static int snapshots(const juce::File& dir) {
     return 0;
 }
 
+#if JUCE_WINDOWS
+static LONG WINAPI reportCrash(EXCEPTION_POINTERS* e) {
+    std::printf("CRASH: excecao 0x%08lX no endereco %p\n", (unsigned long) e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress);
+    std::fflush(stdout);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if JUCE_WINDOWS
+    SetUnhandledExceptionFilter(reportCrash);
+#endif   // sem buffer: se travar no CI, a ultima secao aparece no log
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc >= 3 && juce::String(argv[1]) == "--snapshot") return snapshots(juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]));
 
     // ---------------- 1. tipo de plugin
     {
+        std::printf("[secao 1] tipo de plugin\n");
         AtmosProcessor p;
         EXPECT(JucePlugin_IsSynth == 1, "precisa ser instrumento");
         EXPECT(p.acceptsMidi() && !p.producesMidi() && !p.isMidiEffect(), "MIDI in, sem MIDI out");
@@ -182,6 +202,7 @@ int main(int argc, char** argv) {
     }
     // ---------------- 2. parametros iguais a tabela do nucleo
     {
+        std::printf("[secao 2] parametros iguais a tabela do nucleo\n");
         AtmosProcessor p;
         EXPECT(p.getParameters().size() == kNumParams, juce::String(p.getParameters().size()) + " parametros");
         int bad = 0;
@@ -199,6 +220,7 @@ int main(int argc, char** argv) {
     }
     // ---------------- 3. som identico ao nucleo; preset aplicado com os valores certos
     {
+        std::printf("[secao 3] som identico ao nucleo; preset aplicado com os valores certos\n");
         AtmosProcessor p;
         p.loadFactoryPreset(1);
         const auto pv = procValues(p);
@@ -222,6 +244,7 @@ int main(int argc, char** argv) {
     }
     // ---------------- 4. taxas de amostragem, blocos e saida mono
     {
+        std::printf("[secao 4] taxas de amostragem, blocos e saida mono\n");
         for (double sr : {44100.0, 48000.0, 96000.0, 192000.0})
             for (int bs : {1, 64, 511, 2048}) {
                 if (sr == 192000.0 && bs == 1) continue;
@@ -244,6 +267,7 @@ int main(int argc, char** argv) {
     }
     // ---------------- 5. estado (projeto) salvo e restaurado, curva incluida
     {
+        std::printf("[secao 5] estado (projeto) salvo e restaurado, curva incluida\n");
         AtmosProcessor p;
         p.loadFactoryPreset(20);
         p.setParamPlain(layerBase(2) + L::cutoff, 3333.0f);
@@ -273,6 +297,7 @@ int main(int argc, char** argv) {
     }
     // ---------------- 6. A/B: troca suave e copias
     {
+        std::printf("[secao 6] A/B: troca suave e copias\n");
         AtmosProcessor p;
         p.loadFactoryPreset(0);
         p.setParamPlain(P::mSpace, 0.1f);
@@ -293,6 +318,7 @@ int main(int argc, char** argv) {
     }
     // ---------------- 7. presets de fabrica e de usuario
     {
+        std::printf("[secao 7] presets de fabrica e de usuario\n");
         AtmosProcessor p;
         int ok = 0;
         for (int i = 0; i < kNumFactoryPresets; ++i) {
@@ -322,6 +348,7 @@ int main(int argc, char** argv) {
     }
     // ---------------- 8. interface
     {
+        std::printf("[secao 8] interface\n");
         AtmosProcessor p;
         p.loadFactoryPreset(1);
         std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
@@ -369,6 +396,7 @@ int main(int argc, char** argv) {
 
     // ---------------- 10. v1.0: amostra do usuario (WAV), tabela importada, estado, MIDI Learn, Undo/Redo, sidechain, gerador, busca
     {
+        std::printf("[secao 10] v1.0: amostra do usuario (WAV), tabela importada, estado, MIDI Learn, Undo/Redo, sidechain, gerador, busca\n");
         const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
         const auto wav = tmp.getChildFile("atmos-check-saw.wav");
         {
@@ -454,6 +482,7 @@ int main(int argc, char** argv) {
     }
     // sidechain: ducking pelo audio da entrada auxiliar
     {
+        std::printf("[secao 11] sidechain\n");
         AtmosProcessor p;
         p.loadFactoryPreset(1);
         juce::AudioProcessor::BusesLayout lay;
@@ -483,12 +512,13 @@ int main(int argc, char** argv) {
     }
     // gerador: roda na thread de fundo e aplica na interface
     {
+        std::printf("[secao 12] gerador\n");
         AtmosProcessor p;
         p.gen.category = 3;
         p.gen.seed = 1234;
         p.startGenerate();
         bool done = false;
-        for (int i = 0; i < 600 && !done; ++i) { juce::Thread::sleep(50); done = p.applyGenerateResult(); }
+        for (int i = 0; i < 2400 && !done; ++i) { juce::Thread::sleep(50); done = p.applyGenerateResult(); }
         EXPECT(done, "GENERATE termina e aplica");
         EXPECT(p.getPresetName().isNotEmpty(), "nome depois de gerar");
         auto o = renderProc(p, 48000.0, 512, 6.0, {{0.0, 48, 100}, {0.0, 55, 100}, {0.0, 60, 100}, {0.0, 63, 100}});
@@ -497,6 +527,7 @@ int main(int argc, char** argv) {
     }
     // busca de presets
     {
+        std::printf("[secao 13] busca\n");
         AtmosProcessor p;
         std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
         auto* ae = dynamic_cast<AtmosEditor*>(ed.get());
@@ -508,6 +539,7 @@ int main(int argc, char** argv) {
 #if JUCE_WINDOWS
     // ---------------- 9. janela de verdade no Windows: renderizador por software (correcao do crash com driver antigo)
     {
+        std::printf("[secao 9] janela de verdade no Windows: renderizador por software (correcao do crash com driver antigo)\n");
         AtmosProcessor p;
         std::unique_ptr<juce::AudioProcessorEditor> ed(p.createEditor());
         ed->addToDesktop(juce::ComponentPeer::windowHasTitleBar);

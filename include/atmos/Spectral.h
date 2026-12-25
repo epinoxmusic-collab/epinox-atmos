@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <atomic>
 #include <complex>
 #include <vector>
@@ -157,11 +158,11 @@ private:
         // envelope espectral (media movel larga) para FORMANT MORPH e isolamento
         const int ew = std::max(2, N / 128);
         {
-            float acc = 0.0f;
+            double acc = 0.0;   // double: a soma corrida em float podia derivar para ~0 ou negativo (inf/NaN no FORMANT)
             int cnt = 0;
             for (int b = 0; b <= std::min(B, ew); ++b) { acc += tmpMag[size_t(b)]; ++cnt; }
             for (int b = 0; b <= B; ++b) {
-                env[size_t(b)] = acc / float(std::max(1, cnt)) + 1.0e-9f;
+                env[size_t(b)] = float(std::max(0.0, acc) / double(std::max(1, cnt))) + 1.0e-7f;
                 const int add = b + ew + 1, rem = b - ew;
                 if (add <= B) { acc += tmpMag[size_t(add)]; ++cnt; }
                 if (rem >= 0) { acc -= tmpMag[size_t(rem)]; --cnt; }
@@ -179,7 +180,7 @@ private:
             if (std::fabs(c.formant) > 0.01f) {
                 const float srcB = clampv(float(b) / fRatio, 0.0f, float(B));
                 const float e2 = env[size_t(int(srcB))];
-                m = m / env[size_t(b)] * e2;
+                m *= clampv(e2 / env[size_t(b)], 0.0f, 16.0f);   // no maximo +24 dB por bin
             }
             // isolamento harmonico (pico local) x ruido
             const bool peak = tmpMag[size_t(b)] >= tmpMag[size_t(b - 1)] && tmpMag[size_t(b)] >= tmpMag[size_t(b + 1)] && tmpMag[size_t(b)] > env[size_t(b)] * 1.6f;
@@ -196,8 +197,9 @@ private:
             // espalhamento em frequencia (suaviza com o vizinho)
             const float sm = m * (1.0f - smear) + (0.5f * (prev + m)) * smear;
             prev = m;
-            tmpMag[size_t(b)] = sm;
-            eOut += double(sm) * sm;
+            // magnitude nunca negativa: std::polar com raio negativo da NaN na libc++ (Mac)
+            tmpMag[size_t(b)] = std::isfinite(sm) ? std::max(0.0f, sm) : 0.0f;
+            eOut += double(tmpMag[size_t(b)]) * tmpMag[size_t(b)];
         }
         // TONE/ENFASE/DENSIDADE mudam a cor, nao o volume: mantem a energia do quadro (no maximo +-12 dB)
         if (eOut > 1.0e-20 && eIn > 1.0e-20) {

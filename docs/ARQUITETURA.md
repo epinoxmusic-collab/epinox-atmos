@@ -16,7 +16,7 @@ Duas camadas:
 | `Noise.h` | COSMIC NOISE ENGINE (16 tipos) |
 | `Filter.h` | FILTER ENGINE (9 tipos + Off) |
 | `Mod.h` | ADSR, LFO, EVOLUTION ENGINE (curva + reprodução), INFINITE MOTION |
-| `Modes.h` | perfis dos 7 modos do ATMOS ENGINE |
+| `Modes.h` | perfis dos 8 modos do ATMOS ENGINE |
 | `Fx.h` | Drive, Chorus, Delay, Reverb (FDN), Stereo, proteção de saída |
 | `Fft.h` | FFT radix-2 própria (tabelas de onda e STFT) |
 | `Wavetable.h` | tabelas de ondas com mipmaps (10 bancos + importação) |
