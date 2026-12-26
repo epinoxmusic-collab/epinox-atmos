@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 — 2026-12-25
+**50 presets de techno** na família nova **Atmos Techno** (total: **226 presets**). Build e instalador para Windows (VST3 + CLAP) e Mac (VST3 + AU + CLAP). Nada mudou no som dos presets antigos nem nos projetos.
+- **Peak Time** (5): Peak Time Horizon, Main Room Light, Festival Sky, Laser Atmosphere, Hands Up Air.
+- **Hard Techno** (5): Hard Pressure, Distorted Cathedral, Schranz Fog, Rave Siren Pad, Bunker Drive.
+- **Warehouse** (5): Warehouse Ceiling, Concrete Room, Steel Beams, Smoke Machine, Strobe Shadows.
+- **Hypnotic** (5): Hypnotic Loop, Trance State, Rolling Hypnosis, Spiral Mind, Endless Corridor.
+- **Dub Techno** (5): Dub Chord Space, Basic Channel Fog, Echo Chamber, Vinyl Dub, Submerged Chords.
+- **Minimal** (5): Minimal Air, Click Space, Micro Movement, Thin Line, Glass Minimal.
+- **Industrial** (5): Industrial Cathedral, Machine Breath, Factory Drone, Scrap Metal Air, Electric Grid.
+- **Acid** (5): Acid Atmosphere, 303 Ghost, Acid Rain Pad, Squelch Space, Acid Riser.
+- **Detroit** (5): Detroit Strings, Motor City Soul, Future Detroit, Night Factory Soul, Electric Sunset.
+- **Build-ups e breakdowns** (5): Techno Riser 32, Snare Roll Air, Drop Vacuum, Breakdown Universe, Before The Kick Returns.
+- Quase todos usam MIX FIT com DUCKING no tempo (respira com o kick sem precisar de sidechain) e LOW CLEAN. Os de LFO sincronizado seguem o BPM da DAW.
+- No PRESET BROWSER: filtro "familia: Atmos Techno", por categoria (Peak Time, Hard Techno...) ou pela tag "techno".
+- Todos com nível padronizado (acorde de 4 notas, alvo -20 dBFS).
+
+**Não testado**: audição dos 50 presets (conferidos por nível, espectro, clipping e CPU), no Ableton e em outras DAWs, e no Windows/Mac de verdade (só no CI).
+
 ## 1.1.0 — 2026-12-25
 Melhorias de som, fluxo de trabalho e distribuição do **EPINOX ATMOS**. Build e instalador para Windows e Mac. Presets e projetos da 1.0.0 abrem iguais (parâmetros novos no fim, com padrão neutro).
 

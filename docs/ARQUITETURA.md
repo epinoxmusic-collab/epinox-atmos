@@ -1,6 +1,6 @@
-# EPINOX ATMOS — arquitetura (v1.1.0)
+# EPINOX ATMOS — arquitetura (v1.2.0)
 
-Resposta aos 28 itens da seção 37 do documento do projeto. Tudo o que está descrito existe no código da v1.1.0.
+Resposta aos 28 itens da seção 37 do documento do projeto. Tudo o que está descrito existe no código da v1.2.0.
 
 ## 1. Arquitetura técnica
 Duas camadas:
@@ -102,7 +102,8 @@ JUCE 8.0.12 e clap-juce-extensions (commit fixo, MIT) baixados pelo CMake, CMake
 - **0.3**: SPECTRAL MORPH, TENSION ENGINE, TONALITY, ATMOS GENERATOR, CINEMATIC/EVOLVING ampliados.
 - **0.4**: MIX FIT + DUCKING (BPM, MIDI, sidechain), LFO por voz, MIDI Learn, undo/redo, busca de presets.
 - **1.0**: 0.2 + 0.3 + 0.4 entregues juntas e 156 presets.
-- **1.1** (esta): MORPH A/B, MPE (bend/pressão/slide por nota; fontes Note Pressure e Slide), SPECTRAL ALIGN (latência declarada), REC (resample para GRANULAR/SAMPLE), WAVETABLE EDITOR, PRESET BROWSER (estrelas, tags, notas), RANDOM por seção (`randomizeSections` em `Generator.h`), arrastar ENV/LFO até um knob, tamanho da janela, CLAP (clap-juce-extensions fixo + `tools/clap_check.cpp`), instaladores com a marca EPINOX (`tools/make_installer_art.py`), 20 presets EPINOX Signature (176 no total). Falta: avaliação dos presets por audição.
+- **1.2** (esta): 50 presets de techno (família Atmos Techno, 226 no total).
+- **1.1**: MORPH A/B, MPE (bend/pressão/slide por nota; fontes Note Pressure e Slide), SPECTRAL ALIGN (latência declarada), REC (resample para GRANULAR/SAMPLE), WAVETABLE EDITOR, PRESET BROWSER (estrelas, tags, notas), RANDOM por seção (`randomizeSections` em `Generator.h`), arrastar ENV/LFO até um knob, tamanho da janela, CLAP (clap-juce-extensions fixo + `tools/clap_check.cpp`), instaladores com a marca EPINOX (`tools/make_installer_art.py`), 20 presets EPINOX Signature (176 no total). Falta: avaliação dos presets por audição.
 
 ## 26. Compilação
 ```

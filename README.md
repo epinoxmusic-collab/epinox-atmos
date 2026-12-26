@@ -2,11 +2,11 @@
 
 **Atmospheric Sound Engine — Feel the Invisible.** Instrumento virtual (VST3 / AU / CLAP) da EPINOX MUSIC para atmosferas, drones, pads, texturas e paisagens sonoras (Melodic Techno, Progressive, Organic/Deep House, Ambient, cinema).
 
-Versão atual: **1.1.0** — veja o [CHANGELOG](CHANGELOG.md) e a [arquitetura](docs/ARQUITETURA.md). Visual alvo: `docs/mockup-atmos.png`.
+Versão atual: **1.2.0** — veja o [CHANGELOG](CHANGELOG.md) e a [arquitetura](docs/ARQUITETURA.md). Visual alvo: `docs/mockup-atmos.png`.
 
 ## Instalar
-- **Windows 10+**: `EPINOX-ATMOS-v1.1.0-Windows-Setup.exe` → `C:\Program Files\Common Files\VST3\EPINOX ATMOS.vst3` e (opcional) `C:\Program Files\Common Files\CLAP\EPINOX ATMOS.clap`
-- **macOS 10.13+ (Intel) / 11+ (Apple Silicon)**: `EPINOX-ATMOS-v1.1.0-Mac.pkg` → `/Library/Audio/Plug-Ins/VST3`, `/Library/Audio/Plug-Ins/Components` e `/Library/Audio/Plug-Ins/CLAP`. Pacote sem notarização: se o macOS bloquear, botão direito → Abrir.
+- **Windows 10+**: `EPINOX-ATMOS-v1.2.0-Windows-Setup.exe` → `C:\Program Files\Common Files\VST3\EPINOX ATMOS.vst3` e (opcional) `C:\Program Files\Common Files\CLAP\EPINOX ATMOS.clap`
+- **macOS 10.13+ (Intel) / 11+ (Apple Silicon)**: `EPINOX-ATMOS-v1.2.0-Mac.pkg` → `/Library/Audio/Plug-Ins/VST3`, `/Library/Audio/Plug-Ins/Components` e `/Library/Audio/Plug-Ins/CLAP`. Pacote sem notarização: se o macOS bloquear, botão direito → Abrir.
 - No Ableton (10.1+): Preferências → Plug-ins → Rescan. Aparece em Plug-ins → VST3 (ou AU) → EPINOX MUSIC → EPINOX ATMOS (instrumento: arraste para uma faixa MIDI).
 
 ## Uso rápido

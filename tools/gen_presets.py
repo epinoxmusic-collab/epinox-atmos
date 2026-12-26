@@ -589,6 +589,73 @@ P("EPINOX Signature Pad", SG, "Pads", pads(mode="ATMOS", **layer("b", on=True, e
     pt_on=True, pt_mode="Cosmic Dust", pt_mix=0.25))
 P("EPINOX Night Drive Atmos", SG, "Melodic Techno", techno(**layer("a", wave="Saw"), **fx(drive=0.25, dr_type="Tape"), to_on=True, to_root="F", to_scale="Minor", to_intervals="Fifth"))
 
+
+# ================================================================== v1.2: ATMOS TECHNO (50 presets para pista)
+TK = "Atmos Techno"
+# ---- Peak Time (energia, brilho, ducking no tempo)
+P("Peak Time Horizon", TK, "Peak Time", techno(m_emotion=0.7, mf_duck=0.65, mf_air=0.3, rv_type="Shimmer", rv_decay=7.0))
+P("Main Room Light", TK, "Peak Time", techno(mode="ETHEREAL", **layer("a", unison=7, detune=0.28, cutoff=2600), mf_duck=0.6, m_space=0.75))
+P("Festival Sky", TK, "Peak Time", techno(**layer("b", engine="WAVETABLE", wt_table="Ethereal", wt_drift=0.5, level=0.5), pt_on=True, pt_mode="Harmonic Dust", pt_mix=0.3, mf_duck=0.55))
+P("Laser Atmosphere", TK, "Peak Time", techno(**layer("a", wave="Square", harmonic=0.6, cutoff=3000), **fx(delay=0.35, dl_div="1/16", dl_fb=0.5), mf_duck=0.5))
+P("Hands Up Air", TK, "Peak Time", techno(mode="ETHEREAL", **layer("b", engine="NOISE", ntype="Organic Air", level=0.45), mf_air=0.5, mf_duck=0.7), CURVE_RISE)
+# ---- Hard Techno (escuro, drive, ducking forte)
+P("Hard Pressure", TK, "Hard Techno", techno(mode="DARK ATMOS", **layer("a", wave="Saw", oct=-1, cutoff=1400, ftype="Ladder", reso=0.35, fdrive=0.35), **fx(drive=0.45, dr_type="Harmonic Drive"), mf_duck=0.8, mf_duckrate="1/4"))
+P("Distorted Cathedral", TK, "Hard Techno", techno(mode="DARK ATMOS", **fx(drive=0.5, dr_type="Tube", reverb=0.6), rv_type="Dark Space", rv_decay=9.0, mf_duck=0.75))
+P("Schranz Fog", TK, "Hard Techno", noise(mode="DARK ATMOS", **layer("a", ntype="Industrial Texture", cutoff=3000), **fx(drive=0.45, dr_type="Analog"), mf_on=True, mf_duck=0.85, mf_duckmode="BPM", mf_duckrate="1/8"))
+P("Rave Siren Pad", TK, "Hard Techno", techno(**layer("a", wave="Pulse", harmonic=0.7, cutoff=2400), l1_shape="Triangle", l1_sync=True, l1_div="1 Bar", l1_depth=0.6, **mods(("LFO 1", "Oscillator Pitch", 0.08)), mf_duck=0.7))
+P("Bunker Drive", TK, "Hard Techno", wavetable(mode="DARK ATMOS", **layer("a", wt_table="Metallic", oct=-1, cutoff=1200), **fx(drive=0.4, dr_type="Tape"), mf_on=True, mf_duck=0.8, mf_duckband="Lows"))
+# ---- Warehouse (escuro, reverb grande, graves limpos)
+P("Warehouse Ceiling", TK, "Warehouse", background(mode="DARK ATMOS", mf_duck=0.6, mf_duckmode="BPM", mf_duckrate="1/4", rv_type="Dark Space", rv_decay=11.0))
+P("Concrete Room", TK, "Warehouse", noise(mode="DARK ATMOS", **layer("a", ntype="Deep Space"), **layer("d", on=True, engine="SYNTH", wave="Sine", oct=-1, level=0.4, cutoff=300), mf_on=True, mf_lowclean=140.0, mf_duck=0.5))
+P("Steel Beams", TK, "Warehouse", wavetable(mode="DARK ATMOS", **layer("a", wt_table="Metallic", wt_pos=0.6, cutoff=1800), **layer("b", ntype="Metallic Noise", level=0.35), mf_on=True, mf_duck=0.55, rv_type="Dark Space"))
+P("Smoke Machine", TK, "Warehouse", spectral(mode="DARK ATMOS", sp_blur=0.7, sp_tone=0.35, **layer("b", engine="NOISE", ntype="Analog Dust", level=0.4), mf_on=True, mf_duck=0.5, mf_duckmode="BPM"))
+P("Strobe Shadows", TK, "Warehouse", techno(mode="DARK ATMOS", l1_shape="Square", l1_sync=True, l1_div="1/8", l1_depth=0.5, **mods(("LFO 1", "Filter Cutoff", 0.3)), mf_duck=0.6))
+# ---- Hypnotic (movimento repetitivo, sincronizado)
+P("Hypnotic Loop", TK, "Hypnotic", techno(l1_shape="Sine", l1_sync=True, l1_div="1/4", l1_depth=0.5, **mods(("LFO 1", "Filter Cutoff", 0.25)), mf_duck=0.45, mf_duckrate="1/8"))
+P("Trance State", TK, "Hypnotic", pads(mf_on=True, mf_duck=0.5, mf_duckmode="BPM", mf_duckrate="1/4", l1_shape="Triangle", l1_sync=True, l1_div="2 Bars", l1_depth=0.6, **mods(("LFO 1", "Harmonic Content", 0.35))))
+P("Rolling Hypnosis", TK, "Hypnotic", techno(**layer("a", engine="GRANULAR", smp_src="Deep Pad", gr_size=180, gr_density=30, gr_scan=0.4), pt_on=True, pt_mode="Organic Flow", pt_mix=0.3, mf_duck=0.5))
+P("Spiral Mind", TK, "Hypnotic", wavetable(**layer("a", wt_table="Evolving", wt_drift=0.7), l1_shape="Saw Up", l1_sync=True, l1_div="1 Bar", l1_depth=0.5, **mods(("LFO 1", "Wavetable Position", 0.5)), mf_on=True, mf_duck=0.5))
+P("Endless Corridor", TK, "Hypnotic", tension(mode="ATMOS", tn_mode="Subtle Tension", tn_rise="32 Bars", tn_amount=0.5, tn_movement=0.5, mf_on=True, mf_duck=0.45, mf_duckmode="BPM"), CURVE_RISE)
+# ---- Dub Techno (acordes abafados, delay, chorus)
+P("Dub Chord Space", TK, "Dub Techno", techno(**layer("a", wave="Saw", cutoff=900, ftype="Low Pass 24", reso=0.2), to_on=True, to_root="D", to_scale="Minor", to_intervals="Seventh",
+    **fx(chorus=0.4, delay=0.45, dl_type="Tape", dl_div="1/4D", dl_fb=0.65, reverb=0.5), mf_duck=0.35))
+P("Basic Channel Fog", TK, "Dub Techno", techno(**layer("a", wave="Harmonic Wave", cutoff=750), **layer("b", engine="NOISE", ntype="Analog Dust", level=0.35), to_on=True, to_root="A", to_scale="Minor", to_intervals="Ninth",
+    **fx(delay=0.5, dl_type="Analog", dl_div="1/8D", dl_fb=0.7, dl_highcut=3000.0), mf_duck=0.3))
+P("Echo Chamber", TK, "Dub Techno", pads(**layer("a", cutoff=1100), to_on=True, to_root="F", to_scale="Minor", to_intervals="Seventh", **fx(delay=0.55, dl_type="Tape", dl_div="1/4D", dl_fb=0.75), mf_on=True, mf_duck=0.3))
+P("Vinyl Dub", TK, "Dub Techno", sample(**layer("a", smp_src="Deep Pad", cutoff=1400), **layer("b", engine="SAMPLE", smp_src="Vinyl Air", smp_track=False, level=0.4),
+    **fx(delay=0.45, dl_type="Tape", dl_div="1/8D", dl_fb=0.6), mf_on=True, mf_duck=0.35))
+P("Submerged Chords", TK, "Dub Techno", techno(mode="DARK ATMOS", **layer("a", wave="Saw", cutoff=600, reso=0.25), to_on=True, to_root="C", to_scale="Dorian", to_intervals="Seventh", **fx(delay=0.5, dl_div="1/4D", dl_fb=0.7), mf_duck=0.4))
+# ---- Minimal (pouco, espaco, detalhe)
+P("Minimal Air", TK, "Minimal", background(**layer("a", wave="Sine", unison=1, cutoff=2500), **layer("b", ntype="Organic Air", level=0.4), mf_duck=0.4, mf_duckmode="BPM", mf_duckrate="1/8"))
+P("Click Space", TK, "Minimal", noise(**layer("a", ntype="Analog Dust", level=0.7), **layer("d", on=True, engine="SYNTH", wave="Triangle", oct=0, level=0.4, cutoff=1500), mf_on=True, mf_duck=0.4, mf_duckrate="1/16"))
+P("Micro Movement", TK, "Minimal", pads(**layer("a", wave="Triangle", unison=3, cutoff=1600), l1_shape="Smooth Random", l1_rate=0.6, l1_depth=0.3, l1_voice=True, **mods(("LFO 1", "Layer Pan", 0.4)), mf_on=True, mf_duck=0.35))
+P("Thin Line", TK, "Minimal", spectral(**layer("a", wave="Sine", unison=1), sp_isolate=0.6, sp_emph=0.6, mf_on=True, mf_duck=0.35, mf_duckmode="BPM"))
+P("Glass Minimal", TK, "Minimal", sample(**layer("a", smp_src="Glass Bell", smp_loop=True), **fx(delay=0.35, dl_div="1/8D", dl_fb=0.5), mf_on=True, mf_duck=0.4, mf_duckmode="BPM"))
+# ---- Industrial (metal, ruido, rasgado)
+P("Industrial Cathedral", TK, "Industrial", wavetable(mode="DARK ATMOS", **layer("a", wt_table="Metallic", cutoff=2200), **layer("b", ntype="Industrial Texture", level=0.5), **fx(drive=0.35, dr_type="Harmonic Drive"), rv_type="Dark Space"))
+P("Machine Breath", TK, "Industrial", noise(mode="DARK ATMOS", **layer("a", ntype="Breathing Noise"), **layer("b", ntype="Metallic Noise", level=0.6), mf_on=True, mf_duck=0.55, mf_duckmode="BPM"))
+P("Factory Drone", TK, "Industrial", wavetable(mode="DRONE", **layer("a", wt_table="Metallic", oct=-1, cutoff=900), v_hold=True, **fx(drive=0.3, dr_type="Tape"), rv_type="Dark Space"))
+P("Scrap Metal Air", TK, "Industrial", sample(mode="DARK ATMOS", **layer("a", smp_src="Metal Scrape", smp_rev=True, cutoff=3000), **layer("b", engine="NOISE", ntype="Industrial Texture", level=0.4), mf_on=True, mf_duck=0.5))
+P("Electric Grid", TK, "Industrial", noise(**layer("a", ntype="Electrical Atmos", reso=0.3), **fx(delay=0.3, dl_div="1/16", dl_fb=0.45, drive=0.25), mf_on=True, mf_duck=0.55, mf_duckrate="1/8"))
+# ---- Acid (ressonancia, filtro mexendo)
+P("Acid Atmosphere", TK, "Acid", techno(**layer("a", wave="Saw", unison=1, cutoff=900, ftype="Ladder", reso=0.5, fenv=0.4), l1_shape="Sine", l1_sync=True, l1_div="2 Bars", l1_depth=0.6, **mods(("LFO 1", "Filter Cutoff", 0.45)), mf_duck=0.5))
+P("303 Ghost", TK, "Acid", techno(mode="DARK ATMOS", **layer("a", wave="Square", unison=1, cutoff=700, ftype="Ladder", reso=0.55), l1_shape="Sample & Hold", l1_sync=True, l1_div="1/8", l1_depth=0.4, **mods(("LFO 1", "Filter Cutoff", 0.35)), mf_duck=0.5))
+P("Acid Rain Pad", TK, "Acid", pads(**layer("a", wave="Saw", cutoff=1200, ftype="Ladder", reso=0.45), l1_shape="Triangle", l1_sync=True, l1_div="4 Bars", l1_depth=0.7, **mods(("LFO 1", "Filter Cutoff", 0.5)), mf_on=True, mf_duck=0.45))
+P("Squelch Space", TK, "Acid", spectral(**layer("a", wave="Saw", unison=5, level=1.0, ftype="Ladder", cutoff=1400, reso=0.45), **layer("b", level=0.9), sp_emph=0.5, sp_shift=5.0, ms_volume=-2.0, mf_on=True, mf_duck=0.5, mf_duckmode="BPM"))
+P("Acid Riser", TK, "Acid", tension(**layer("a", wave="Saw", ftype="Ladder", reso=0.45), tn_mode="Rising Tension", tn_rise="8 Bars", tn_amount=0.8, **mods(("Tension", "Filter Cutoff", 0.55))), CURVE_RISE)
+# ---- Detroit (calor, acordes, alma)
+P("Detroit Strings", TK, "Detroit", pads(**layer("a", wave="Saw", unison=5, cutoff=2000), to_on=True, to_root="F", to_scale="Minor", to_intervals="Seventh", mf_on=True, mf_duck=0.4, mf_duckmode="BPM", m_emotion=0.75))
+P("Motor City Soul", TK, "Detroit", techno(mode="ETHEREAL", **layer("a", wave="Harmonic Wave"), to_on=True, to_root="A#", to_scale="Dorian", to_intervals="Ninth", **fx(chorus=0.35), mf_duck=0.4))
+P("Future Detroit", TK, "Detroit", wavetable(mode="ETHEREAL", **layer("a", wt_table="Cinematic", wt_drift=0.4), to_on=True, to_root="E", to_scale="Minor", to_intervals="Seventh", mf_on=True, mf_duck=0.4))
+P("Night Factory Soul", TK, "Detroit", tonal(mode="ATMOS", to_root="G", to_scale="Dorian", to_intervals="Seventh", **fx(drive=0.2, dr_type="Tape"), mf_on=True, mf_duck=0.4, mf_duckmode="BPM"))
+P("Electric Sunset", TK, "Detroit", progressive(mode="ETHEREAL", to_on=True, to_root="C", to_scale="Major", to_intervals="Seventh", mf_duck=0.4, m_emotion=0.8), CURVE_SWELL)
+# ---- Build-ups e breakdowns de techno
+P("Techno Riser 32", TK, "Tension", tension(tn_rise="32 Bars", tn_amount=0.9, tn_intensity=0.7, **layer("b", ntype="Stellar Wind", level=0.5), **mods(("Tension", "Filter Cutoff", 0.5), ("Tension", "Reverb Mix", 0.3))), CURVE_RISE)
+P("Snare Roll Air", TK, "Tension", noise(**layer("a", ntype="White", ftype="High Pass 12", cutoff=1500), tn_on=True, tn_mode="Rising Tension", tn_rise="8 Bars", tn_amount=0.85, tn_movement=0.8), CURVE_RISE)
+P("Drop Vacuum", TK, "Tension", spectral(sp_freeze=False, sp_morph=0.7, sp_blur=0.6, tn_on=True, tn_mode="Dark Tension", tn_rise="4 Bars", tn_amount=0.8, tn_resolution=0.15), CURVE_RISE)
+P("Breakdown Universe", TK, "Breakdown", tonal(mode="ETHEREAL", to_root="A", to_scale="Minor", to_intervals="Triad", to_octaves=1, rv_decay=14.0, m_space=0.85, m_emotion=0.8), CURVE_SWELL)
+P("Before The Kick Returns", TK, "Breakdown", tension(mode="CINEMATIC", tn_mode="Emotional Tension", tn_rise="16 Bars", tn_amount=0.7, to_on=True, to_root="D", to_scale="Minor", to_intervals="Sus2"), CURVE_RISE)
+
 # ================================================================== tags (navegador de presets)
 def auto_tags(name, family, cat, v):
     t = set()
@@ -599,7 +666,8 @@ def auto_tags(name, family, cat, v):
     mode = str(v.get("mode", "ATMOS"))
     t.add({"DARK ATMOS": "dark", "ETHEREAL": "bright", "DRONE": "drone", "CINEMATIC": "cinematic", "ORGANIC": "organic",
            "EVOLVING": "evolving", "GRANULAR": "granular"}.get(mode, "atmos"))
-    if cat in ("Melodic Techno", "Progressive", "Hypnotic") or family in ("Atmos Melodic Techno", "Atmos Progressive"):
+    if cat in ("Melodic Techno", "Progressive", "Hypnotic", "Peak Time", "Hard Techno", "Warehouse", "Dub Techno", "Minimal", "Industrial", "Acid", "Detroit") \
+            or family in ("Atmos Melodic Techno", "Atmos Progressive", "Atmos Techno"):
         t.add("techno")
     if v.get("mf_duck", 0) > 0:
         t.add("ducking")
@@ -631,12 +699,19 @@ if os.path.exists(lv):
         if "=" in line:
             k, v = line.rstrip("\n").rsplit("=", 1)
             LEVELS[k] = float(v)
+EFFECTIVE = {}
 for i, (name, family, cat, values, curve) in enumerate(PRESETS):
     if name in LEVELS:
         base = values.get("ms_volume", -6.0)
         values = dict(values)
         values["ms_volume"] = max(-30.0, min(6.0, base + LEVELS[name]))
+        EFFECTIVE[name] = values["ms_volume"] - base
         PRESETS[i] = (name, family, cat, values, curve)
+# o ajuste guardado nunca passa do que o MASTER VOLUME (-30..+6 dB) consegue aplicar: assim a calibracao converge
+if any(abs(EFFECTIVE[n] - LEVELS[n]) > 1e-6 for n in EFFECTIVE):
+    with open(lv, "w", encoding="utf-8") as f:
+        for n, v in LEVELS.items():
+            f.write("%s=%g\n" % (n, EFFECTIVE.get(n, v)))
 
 # ================================================================== escrita
 def cf(v):
